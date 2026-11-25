@@ -632,7 +632,7 @@ int main(int argc, char **argv) {
                         st3_engine_state_t t; st3_engine_get_state(&t);
                         int row = ui.mark_set ? ui.mark_row : ui.cur_row;
                         st3_engine_goto(t.order, row);
-                        if (!t.playing || t.paused) st3_engine_play(t.order);
+                        st3_engine_play(t.order);
                     }
                     break;
                 case SDLK_F8: st3_engine_stop(); break;
