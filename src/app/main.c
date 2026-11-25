@@ -378,7 +378,7 @@ int main(int argc, char **argv) {
         st3_doc_free(&d);
         if (rc!=0) { fprintf(stderr,"save failed: %s\n",save_out); return 1; }
         printf("saved: %s\n", save_out);
-        if (!wav_out) return 0;
+        if (!wav_out) { SDL_Quit(); return 0; }
     }
     if (wav_out) {
         if (!module_path) { fprintf(stderr, "--render-wav requires module path\n"); return 1; }
