@@ -11,7 +11,7 @@ A planned Scream Tracker 3 clone.
 - Planning document: [docs/PLAN.md](docs/PLAN.md)
 - Vendored st3play core + engine adapter + SDL audio playback
 - WAV render with fixed-window/loop-aware behavior; parity checked against st3play reference
-- SDL2 text-grid shell with F1/F2/F3 pages, seek/play keys, pattern/order/instrument/global editing, undo/redo, save/save-as/reload
+- SDL2 text-grid shell with F1-F5/F9/F10 pages (F1-F3 functional MVP), seek/play keys, pattern/order/instrument/global editing, undo/redo, save/save-as/reload
 - Smoke tests: `bash tests/smoke_render.sh`
 
 ## Build

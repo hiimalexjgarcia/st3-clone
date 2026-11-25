@@ -172,8 +172,8 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 4 — ST3 UI coverage
 
-- [ ] F1-F5/F9/F10 pages matching ST3 layout/labels where practical.
-- [ ] Global keys from `ST3.DOC`.
+- [~] F1-F5/F9/F10 pages present (F1/F2/F3 functional MVP; F4/F5/F9/F10 info/help/status stubs).
+- [~] Global keys partially implemented (F1-F10, F6-F8, Space, Esc stop, Ctrl+S/Shift+S/Q/Z/Y/N).
 - [ ] Setup screen, device selection, palette/font options.
 - [ ] AdLib instrument/sample UI details.
 
