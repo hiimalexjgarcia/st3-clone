@@ -251,7 +251,10 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         if (doc && pat >= doc->pat_num) pat = doc->pat_num?doc->pat_num-1:0;
         snprintf(line,sizeof(line),"Pat %02X Row %02X Ch %02X Field:%d Oct:%d Step:%d  (qwerty note, hex ins/vol/cmd)", pat, ui->cur_row, ui->cur_ch, ui->cur_field, ui->base_oct, ui->edit_step);
         draw_text(r,1,5,hi,bg,line);
-        draw_text(r,1,6,dim,bg,"Row  Ch00         Ch01         Ch02         Ch03");
+        int ch_start = 0;
+        if (ui->cur_ch >= 4) ch_start = ui->cur_ch - 3;
+        char hdr[96]; snprintf(hdr,sizeof(hdr),"Row  Ch%02d         Ch%02d         Ch%02d         Ch%02d", ch_start,ch_start+1,ch_start+2,ch_start+3);
+        draw_text(r,1,6,dim,bg,hdr);
         if (ui->cur_row < ui->top_row) ui->top_row = ui->cur_row;
         if (ui->cur_row >= ui->top_row + 15) ui->top_row = ui->cur_row - 14;
         for (int i=0;i<15;i++) {
@@ -259,11 +262,11 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
             char rb[4]; snprintf(rb,sizeof(rb),"%02X",row);
             SDL_Color rbg = (st->playing && row==st->row && pat==st->pattern) ? playbg : bg;
             draw_text(r,1,7+i, row==st->row?hi:fg, rbg, rb);
-            for (int ch=0; ch<4; ch++) {
+            for (int cidx=0; cidx<4; cidx++) {
+                int ch = ch_start + cidx; if (ch>=32) break;
                 st3_cell_t *c = doc ? st3_doc_cell((st3_doc_t*)doc, pat, row, ch) : NULL;
                 char ct[16]; cell_text(c, ct);
-                /* draw 12 chars */
-                int cx = 5 + ch*13;
+                int cx = 5 + cidx*13;
                 SDL_Color cbg = (row==ui->cur_row && ch==ui->cur_ch) ? curbg : rbg;
                 for(int k=0;k<12 && cx+k<COLS;k++) draw_char(r,cx+k,7+i,(unsigned char)ct[k], fg, cbg);
             }
@@ -353,17 +356,29 @@ static void reload_engine(st3_doc_t *doc, const char *path){
 int main(int argc, char **argv) {
     const char *module_path = NULL;
     const char *wav_out = NULL;
+    const char *save_out = NULL;
     int wav_seconds = 30;
     int wav_rate = 44100;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--render-wav") == 0 && i + 1 < argc) { wav_out = argv[++i]; continue; }
+        if (strcmp(argv[i], "--save-s3m") == 0 && i + 1 < argc) { save_out = argv[++i]; continue; }
         if (strcmp(argv[i], "--wav-seconds") == 0 && i + 1 < argc) { wav_seconds = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "--wav-rate") == 0 && i + 1 < argc) { wav_rate = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N] [--wav-rate Hz]\n");
+            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N] [--wav-rate Hz] [--save-s3m out.s3m]\n");
             return 0;
         }
         if (!module_path) module_path = argv[i];
+    }
+    if (save_out) {
+        if (!module_path) { fprintf(stderr, "--save-s3m requires module path\n"); return 1; }
+        st3_doc_t d={0};
+        if (st3_doc_load_file(&d,module_path)!=0) { fprintf(stderr,"load failed: %s\n",module_path); return 1; }
+        int rc = st3_doc_save_file(&d, save_out);
+        st3_doc_free(&d);
+        if (rc!=0) { fprintf(stderr,"save failed: %s\n",save_out); return 1; }
+        printf("saved: %s\n", save_out);
+        if (!wav_out) return 0;
     }
     if (wav_out) {
         if (!module_path) { fprintf(stderr, "--render-wav requires module path\n"); return 1; }
