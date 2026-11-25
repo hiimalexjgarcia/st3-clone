@@ -43,5 +43,7 @@ int st3_audio_frames(void);
 const char *st3_audio_device_name(void);
 int st3_audio_num_devices(void);
 const char *st3_audio_device_name_at(int i);
+void st3_audio_set_device(const char *name);
+void st3_audio_reopen(void);
 
 #endif

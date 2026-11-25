@@ -10,6 +10,7 @@ static SDL_AudioDeviceID g_dev = 0;
 static int g_rate = 44100;
 static int g_frames = 1024;
 static char g_dev_name[256] = "default";
+void closeMixer(void);
 
 static void SDLCALL st3_sdl_audio_cb(void *userdata, Uint8 *stream, int len) {
     (void)userdata;
@@ -29,6 +30,9 @@ static const char *want_dev_name(void) {
     return (e && e[0]) ? e : NULL;
 }
 
+static const char *g_want_dev = NULL;
+void st3_audio_set_device(const char *name) { g_want_dev = (name && name[0]) ? name : NULL; }
+
 bool openMixer(int32_t mixingFrequency, int32_t mixingBufferSize) {
     if (g_dev) return true;
     if (renderToWavFlag) {
@@ -46,14 +50,21 @@ bool openMixer(int32_t mixingFrequency, int32_t mixingBufferSize) {
     want.channels = 2;
     want.samples = (Uint16)mixingBufferSize;
     want.callback = st3_sdl_audio_cb;
-    const char *name = want_dev_name();
+    const char *name = g_want_dev ? g_want_dev : want_dev_name();
     g_dev = SDL_OpenAudioDevice(name, 0, &want, &have, 0);
+    if (g_dev == 0 && name) g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (g_dev == 0) return false;
     g_rate = have.freq;
     g_frames = have.samples;
     snprintf(g_dev_name, sizeof(g_dev_name), "%s", name ? name : "default");
     SDL_PauseAudioDevice(g_dev, 0);
     return true;
+}
+
+void st3_audio_reopen(void) {
+    if (renderToWavFlag) return;
+    closeMixer();
+    openMixer(g_rate, g_frames);
 }
 
 const char *st3_audio_device_name(void) { return g_dev_name; }

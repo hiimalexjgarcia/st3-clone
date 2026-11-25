@@ -302,15 +302,36 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         int insn = doc?doc->ins_num:0;
         if (top > insn-10) top = insn-10;
         if (top < 0) top = 0;
-        for (int i=0;i<16;i++) {
+        for (int i=0;i<14;i++) {
             int ins = top+i+1;
             if (!doc || ins>insn) break;
             const char *nm = st3_doc_instrument_name(doc, ins);
             int t = st3_doc_instrument_type(doc, ins);
-            const char *ts = (t==1)?"SMP":(t>=2&&t<=7)?"ADL":"---";
+            const char *ts = (t==1)?"SMP":(t==2)?"MEL":(t==3)?"BDR":(t==4)?"SNR":(t==5)?"TOM":(t==6)?"CYM":(t==7)?"HH ":"---";
             snprintf(line,sizeof(line)," %02d %-3s %.56s", ins, ts, nm?nm:"");
             SDL_Color cbg = (ins==ui->cur_row+1)?curbg:bg;
             draw_text(r,2,6+i, ins==ui->cur_row+1?hi:fg, cbg, line);
+        }
+        int sel = ui->cur_row+1;
+        if (doc && sel>=1 && sel<=insn) {
+            uint16_t pp = doc->ins_ptr[sel-1];
+            size_t off = (size_t)pp*16u;
+            if (off + 80 <= doc->len) {
+                const uint8_t *ib = doc->data + off;
+                int t = ib[0];
+                if (t==1) {
+                    uint32_t len = ib[16]|((uint32_t)ib[17]<<8)|((uint32_t)ib[18]<<16)|((uint32_t)ib[19]<<24);
+                    uint32_t lbeg = ib[20]|((uint32_t)ib[21]<<8)|((uint32_t)ib[22]<<16)|((uint32_t)ib[23]<<24);
+                    uint32_t lend = ib[24]|((uint32_t)ib[25]<<8)|((uint32_t)ib[26]<<16)|((uint32_t)ib[27]<<24);
+                    uint32_t c2 = ib[32]|((uint32_t)ib[33]<<8)|((uint32_t)ib[34]<<16)|((uint32_t)ib[35]<<24);
+                    snprintf(line,sizeof(line),"Sample: Len:%u Loop:%u-%u C2:%u Vol:%u Flags:%02X", len,lbeg,lend,c2,ib[28],ib[31]);
+                } else if (t>=2 && t<=7) {
+                    snprintf(line,sizeof(line),"AdLib: type=%d vol=%u c2=%u", t, ib[28], ib[32]|((uint32_t)ib[33]<<8)|((uint32_t)ib[34]<<16)|((uint32_t)ib[35]<<24));
+                } else {
+                    snprintf(line,sizeof(line),"Type %d (unsupported/empty)", t);
+                }
+                draw_text(r,2,20,dim,bg,line);
+            }
         }
         draw_text(r,2,22,dim,bg,"Up/Dn select  Enter rename  Ctrl+S save");
         break;
@@ -344,7 +365,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
             draw_text(r,2,11+i,fg,bg,line);
         }
         if (ndev<=0) draw_text(r,2,11,dim,bg," (none reported / dummy driver)");
-        draw_text(r,2,20,dim,bg,"Palette/font options: planned.");
+        draw_text(r,2,20,dim,bg,"Press 1-8 to select device (reopens audio). Palette/font: planned.");
         break;
     }
     case 6:
@@ -620,6 +641,12 @@ int main(int argc, char **argv) {
                     }
                     break;
                 default:
+                    if (ui.page==5 && k>=SDLK_1 && k<=SDLK_8) {
+                        int idx = (int)(k-SDLK_1);
+                        const char *dn = st3_audio_device_name_at(idx);
+                        if (dn) { st3_audio_set_device(dn); st3_audio_reopen(); }
+                        continue;
+                    }
                     if (ctrl && k==SDLK_n && doc.data) { ui.input_active=true; ui.input_kind=2; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Song name"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.28s",doc.name); continue; }
                     if (ui.page==0 && doc.data && !ctrl) {
                         if (k==SDLK_s || k==SDLK_t || k==SDLK_g) {
