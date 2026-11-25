@@ -19,8 +19,9 @@ static const Page PAGES[] = {
     {"Instrument List", "F3"},
     {"Instrument Library", "F4"},
     {"Info Screen", "F5"},
-    {"Status / Setup", "F9"},
+    {"Status Screen", "F9"},
     {"Quick Help", "F10"},
+    {"Setup Screen", "Shift+F9"},
 };
 
 /* 5x7 font for ASCII 32..126, each row in low 5 bits, bit 4 = left */
@@ -166,6 +167,9 @@ typedef struct {
     char input_prompt[64];
     int input_kind; /* 1=saveas,2=songname,3=insname */
     int input_ins;
+    bool mark_set;
+    int mark_pat;
+    int mark_row;
 } ui_t;
 
 static void undo_push(ui_t *ui, undo_t u){
@@ -354,10 +358,18 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         break;
     }
     case 5: {
-        draw_text(r,2,5,hi,bg,"Status / Setup");
+        draw_text(r,2,5,hi,bg,"Status Screen (F9)");
         snprintf(line,sizeof(line),"Audio: %s  Device: %s", st3_engine_last_error(), st3_audio_device_name()); draw_text(r,2,7,fg,bg,line);
         snprintf(line,sizeof(line),"Mix rate: %d  Buffer: %d  PCM:%d  OPL:%d", st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices); draw_text(r,2,8,fg,bg,line);
-        draw_text(r,2,10,hi,bg,"Audio devices (set ST3_AUDIO_DEVICE=name before launch):");
+        snprintf(line,sizeof(line),"Playback: %s%s  Order:%03d Pat:%03d Row:%02d", st->playing?"PLAY":"STOP", st->paused?"/PAUSE":"", st->order, st->pattern, st->row); draw_text(r,2,9,fg,bg,line);
+        draw_text(r,2,11,dim,bg,"Shift+F9 for Setup screen. 1-8 on Setup selects audio device.");
+        break;
+    }
+    case 7: {
+        draw_text(r,2,5,hi,bg,"Setup Screen (Shift+F9)");
+        snprintf(line,sizeof(line),"Active device: %s", st3_audio_device_name()); draw_text(r,2,7,fg,bg,line);
+        snprintf(line,sizeof(line),"Mix rate: %d  Buffer: %d", st->mix_rate, st->mix_buffer_frames); draw_text(r,2,8,fg,bg,line);
+        draw_text(r,2,10,hi,bg,"Audio devices (press 1-8 to select/reopen):");
         int ndev = st3_audio_num_devices();
         for (int i=0;i<ndev && i<8;i++) {
             const char *dn = st3_audio_device_name_at(i);
@@ -365,7 +377,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
             draw_text(r,2,11+i,fg,bg,line);
         }
         if (ndev<=0) draw_text(r,2,11,dim,bg," (none reported / dummy driver)");
-        draw_text(r,2,20,dim,bg,"Press 1-8 to select device (reopens audio). Palette/font: planned.");
+        draw_text(r,2,20,dim,bg,"Palette/font/persistent config: planned.");
         break;
     }
     case 6:
@@ -582,11 +594,31 @@ int main(int argc, char **argv) {
                 case SDLK_F2: ui.page = 1; break;
                 case SDLK_F3: ui.page = 2; break;
                 case SDLK_F4: ui.page = 3; break;
-                case SDLK_F5: ui.page = 4; break;
-                case SDLK_F6: { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_play(t.playing?t.order:0); } break;
-                case SDLK_F7: st3_engine_toggle_pause(); break;
+                case SDLK_F5:
+                    ui.page = 4;
+                    if (shift) { st3_engine_play(0); }
+                    break;
+                case SDLK_F6: {
+                    st3_engine_state_t t; st3_engine_get_state(&t);
+                    if (shift) st3_engine_play(t.order);
+                    else st3_engine_play(t.playing ? t.order : 0);
+                    break;
+                }
+                case SDLK_F7:
+                    if (shift) {
+                        if (ui.mark_set && ui.mark_row == ui.cur_row && ui.mark_pat == ui.cur_pat) ui.mark_set = false;
+                        else { ui.mark_row = ui.cur_row; ui.mark_pat = ui.cur_pat; ui.mark_set = true; }
+                    } else {
+                        st3_engine_state_t t; st3_engine_get_state(&t);
+                        int row = ui.mark_set ? ui.mark_row : ui.cur_row;
+                        st3_engine_goto(t.order, row);
+                        if (!t.playing || t.paused) st3_engine_play(t.order);
+                    }
+                    break;
                 case SDLK_F8: st3_engine_stop(); break;
-                case SDLK_F9: ui.page = 5; break;
+                case SDLK_F9:
+                    ui.page = shift ? 7 : 5;
+                    break;
                 case SDLK_F10: ui.page = 6; break;
                 case SDLK_SPACE: st3_engine_toggle_pause(); break;
                 case SDLK_LEFT:
@@ -641,7 +673,7 @@ int main(int argc, char **argv) {
                     }
                     break;
                 default:
-                    if (ui.page==5 && k>=SDLK_1 && k<=SDLK_8) {
+                    if ((ui.page==5 || ui.page==7) && k>=SDLK_1 && k<=SDLK_8) {
                         int idx = (int)(k-SDLK_1);
                         const char *dn = st3_audio_device_name_at(idx);
                         if (dn) { st3_audio_set_device(dn); st3_audio_reopen(); }
