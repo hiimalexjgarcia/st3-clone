@@ -243,7 +243,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
             snprintf(line,sizeof(line),"Init Speed:%2d Tempo:%3d GVol:%02X", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
             snprintf(line,sizeof(line),"Edit order %02X (hex, +/- , Del=255)", ui->cur_row); draw_text(r,28,10,dim,bg,line);
         }
-        draw_text(r,2,22,dim,bg,"Up/Dn select  Hex edit order  +/-  Ctrl+S save  Left/Right play order");
+        draw_text(r,2,22,dim,bg,"Up/Dn Ins/Del order  Hex edit  Ctrl+S save  Left/Right play order");
         break;
     }
     case 1: {
@@ -484,9 +484,22 @@ int main(int argc, char **argv) {
                 case SDLK_F12: if(ui.base_oct<7) ui.base_oct++; break;
                 case SDLK_PLUS: case SDLK_KP_PLUS: if(ui.edit_step<16) ui.edit_step++; break;
                 case SDLK_MINUS: case SDLK_KP_MINUS: if(ui.edit_step>0) ui.edit_step--; break;
+                case SDLK_INSERT:
+                    if (ui.page==0 && doc.data && doc.ord_num < ST3DOC_MAX_ORDERS) {
+                        int at = ui.cur_row < 0 ? 0 : ui.cur_row;
+                        if (at > doc.ord_num) at = doc.ord_num;
+                        for (int i = doc.ord_num; i > at; i--) doc.orders[i] = doc.orders[i-1];
+                        doc.orders[at] = 0;
+                        doc.ord_num++;
+                        doc.dirty=true; reload_engine(&doc,module_path);
+                    }
+                    break;
                 case SDLK_DELETE:
-                    if (ui.page==0 && doc.data && ui.cur_row < doc.ord_num) {
-                        doc.orders[ui.cur_row]=255; doc.dirty=true; reload_engine(&doc,module_path);
+                    if (ui.page==0 && doc.data && ui.cur_row < doc.ord_num && doc.ord_num > 1) {
+                        for (int i = ui.cur_row; i + 1 < doc.ord_num; i++) doc.orders[i] = doc.orders[i+1];
+                        doc.ord_num--;
+                        if (ui.cur_row >= doc.ord_num) ui.cur_row = doc.ord_num-1;
+                        doc.dirty=true; reload_engine(&doc,module_path);
                     } else if (ui.page==1 && doc.data) {
                         st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
                         if(c){ uint8_t *f=cell_field(c,ui.cur_field); uint8_t b=*f; if(b){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,ui.cur_field,b,0); *f=0; doc.dirty=true; reload_engine(&doc,module_path);} }
