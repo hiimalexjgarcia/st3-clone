@@ -177,11 +177,17 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
     switch (page) {
     case 0:
         draw_text(r, 2, 7, hi, bg, "Orders                  Global Variables");
-        draw_text(r, 2, 8, fg, bg, " 00: 00                  Initial Tempo:     --");
-        draw_text(r, 2, 9, fg, bg, " 01: 01                  Initial Speed:     --");
-        draw_text(r, 2,10, fg, bg, " 02: --                  Global Volume:     --");
-        draw_text(r, 2,11, fg, bg, "                         Master Volume:     --");
-        draw_text(r, 2,13, dim, bg, "Phase 1 scaffold: document model/editing not implemented.");
+        for (int i=0;i<10;i++) {
+            int ord = st->order - 2 + i;
+            char b[40];
+            if (ord < 0) snprintf(b,sizeof(b),"    --");
+            else snprintf(b,sizeof(b)," %02X %02X%s", ord, ord /* placeholder pattern */, ord==st->order?"<":" ");
+            draw_text(r, 2, 8+i, ord==st->order?hi:fg, bg, b);
+        }
+        snprintf(line,sizeof(line),"Tempo: %3d  Speed: %2d", st->tempo, st->speed); draw_text(r, 28, 8, fg, bg, line);
+        snprintf(line,sizeof(line),"Global Vol: %02X", st->global_volume); draw_text(r, 28, 9, fg, bg, line);
+        snprintf(line,sizeof(line),"Order: %02X  Pattern: %02X  Row: %02X", st->order, st->pattern, st->row); draw_text(r, 28,10, fg, bg, line);
+        draw_text(r, 2,19, dim, bg, "Left/Right: order  Home: restart  F6 play F7/Space pause F8 stop");
         break;
     case 1:
         draw_text(r, 2, 7, hi, bg, "Row  Ch01  Ch02  Ch03  Ch04  Ch05  Ch06  Ch07  Ch08");
@@ -213,7 +219,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         break;
     default: break;
     }
-    draw_text(r, 0, ROWS - 2, dim, bg, "Phase 2: audio+wav render. F6 play F7/Space pause F8 stop. Next: edit/pages.");
+    draw_text(r, 0, ROWS - 2, dim, bg, "F6 play F7/Space pause F8 stop Left/Right order Home restart Ctrl+Q quit");
 }
 
 int main(int argc, char **argv) {
@@ -292,6 +298,9 @@ int main(int argc, char **argv) {
                 case SDLK_F9: page = 5; break;
                 case SDLK_F10: page = 6; break;
                 case SDLK_SPACE: st3_engine_toggle_pause(); break;
+                case SDLK_LEFT: { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order>0?t.order-1:0,0); } break;
+                case SDLK_RIGHT:{ st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order+1,0); } break;
+                case SDLK_HOME:  st3_engine_goto(0,0); break;
                 default: break;
                 }
             }

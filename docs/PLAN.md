@@ -155,10 +155,10 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 2 — Playback MVP
 
-- [ ] SDL audio callback calling `st3_engine_render`.
-- [ ] Load/play/pause/stop/seek S3M files.
-- [ ] Mirror order/pattern/row/speed/tempo/voices in status UI.
-- [ ] WAV render parity check against st3play.
+- [x] SDL audio callback calling `st3_engine_render`/`musmixer` (SDL audio device).
+- [x] Load/play/pause/stop/seek S3M files (F6/F7/Space/F8, Left/Right/Home).
+- [x] Mirror order/pattern/row/speed/tempo/voices in status UI (live state).
+- [x] WAV render parity check against st3play reference harness (fixed-window; ARMANI.S3M loops, so renders are capped/loop-detected).
 
 ### Phase 3 — Document/editing MVP
 

@@ -193,6 +193,16 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
     return 0;
 }
 
+static int current_tempo(void) {
+    /* Reverse lookup from audio samples-per-tick table; fallback to last/header. */
+    uint32_t spt = audio.samplesPerTickInt;
+    for (int bpm = 32; bpm < 256; bpm++) {
+        if (audio.bpm2SamplesPerTickInt[bpm] == spt) return bpm;
+    }
+    if (g_last_tempo > 0) return g_last_tempo;
+    return song.header.inittempo ? song.header.inittempo : 125;
+}
+
 void st3_engine_get_state(st3_engine_state_t *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -202,15 +212,21 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     out->mix_buffer_frames = st3_audio_frames();
     out->soundcard = (int)audio.soundcardtype;
     if (!g_initialized) return;
+    st3_engine_lock();
     out->playing = audio.playing;
-    out->paused = !audio.playing && g_module_loaded;
+    out->paused = !audio.playing && g_module_loaded && song.musiccount != 0;
     out->order = song.np_ord;
     out->pattern = song.np_pat;
     out->row = song.np_row;
-    out->speed = song.musicmax;
-    out->tempo = g_last_tempo;
+    out->speed = song.musicmax ? song.musicmax : song.header.initspeed;
+    out->tempo = current_tempo();
     out->global_volume = song.globalvol;
     out->pcm_voices = activePCMVoices();
     out->opl_voices = activeAdLibVoices();
     snprintf(out->module_name, sizeof(out->module_name), "%s", song.header.name);
+    st3_engine_unlock();
 }
+
+
+void st3_engine_lock(void) { lockMixer(); }
+void st3_engine_unlock(void) { unlockMixer(); }
