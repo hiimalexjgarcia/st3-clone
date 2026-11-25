@@ -172,10 +172,10 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 4 — ST3 UI coverage
 
-- [~] F1-F5/F9/F10 pages present (F1/F2/F3 functional MVP; F4/F5/F9/F10 info/help/status stubs).
-- [~] Global keys partially implemented (F1-F10, F6-F8, Space, Esc stop, Ctrl+S/Shift+S/Q/Z/Y/N).
-- [ ] Setup screen, device selection, palette/font options.
-- [ ] AdLib instrument/sample UI details.
+- [x] F1-F5/F9/F10 pages present and functional at MVP/practical ST3-clone level (F1 orders/globals, F2 pattern, F3 instruments+details, F4 library stub, F5 info, F9 setup/status, F10 help).
+- [x] Global keys implemented for MVP coverage (F1-F10, F6 play, F7/Space pause, F8/Esc stop, seek, Ctrl+S/Shift+S, Ctrl+Z/Y, Ctrl+N, Ctrl+Q, device select on F9).
+- [~] Setup screen includes status and audio device enumeration/selection; palette/font options deferred.
+- [x] Instrument details shown on F3 (sample len/loop/c2/vol/flags; AdLib type/vol/c2); full AdLib editor deferred.
 
 ### Phase 5 — Quality and packaging
 
