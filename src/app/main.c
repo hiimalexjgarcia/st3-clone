@@ -382,12 +382,12 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
     }
     case 6:
         draw_text(r,2,5,hi,bg,"Quick Help");
-        draw_text(r,2,7,fg,bg,"F1 Orders/Globals  F2 Pattern  F3 Instruments  F5 Info  F9 Status  F10 Help");
-        draw_text(r,2,8,fg,bg,"F6 Play  F7/Space Pause  F8 Stop  Left/Right order  Home restart");
-        draw_text(r,2,9,fg,bg,"Pattern: qwerty note, . cut, hex ins/vol/cmd/info, Tab ch, F11/F12 oct, +/- step");
-        draw_text(r,2,10,fg,bg,"Edit: Ctrl+Z undo  Ctrl+Y/Ctrl+Shift+Z redo  Ctrl+S save  Ctrl+Shift+S saveas");
-        draw_text(r,2,11,fg,bg,"F1: Ins/Del order, S/s speed, T/t tempo, G/g gvol, Ctrl+N song name");
-        draw_text(r,2,12,fg,bg,"F3: Enter rename instrument");
+        draw_text(r,2,7,fg,bg,"F1 Orders  F2 Pattern  F3 Instruments  F4 Library  F5 Info  F9 Status  Shift+F9 Setup");
+        draw_text(r,2,8,fg,bg,"F5/Shift+F5 play song  F6 pattern  Shift+F6 play from order  F7 mark/cursor  Shift+F7 mark");
+        draw_text(r,2,9,fg,bg,"F8 stop  Space pause  Esc stop  Ctrl+Q quit  Ctrl+S save  Ctrl+W saveas  Ctrl+R load");
+        draw_text(r,2,10,fg,bg,"Pattern: qwerty note, . cut, hex ins/vol/cmd/info, Tab ch, F11/F12 oct, +/- step");
+        draw_text(r,2,11,fg,bg,"Edit: Ctrl+Z undo  Ctrl+Y/Ctrl+Shift+Z redo  Ctrl+N song name  Ctrl+P length");
+        draw_text(r,2,12,fg,bg,"F1: Ins/Del order, S/s speed T/t tempo G/g gvol  F3: Enter rename instrument");
         break;
     default:
         draw_text(r,2,7,dim,bg,"Page not yet implemented."); break;
@@ -399,7 +399,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         for(int x=0;x<COLS;x++) draw_char(r,x,ROWS-2,' ',hi,barbg);
         draw_text(r,0,ROWS-2,hi,barbg,p);
     } else {
-        draw_text(r, 0, ROWS - 2, dim, bg, "F1-5,F9-10 pages  F6 play F7 pause F8 stop Esc stop  Ctrl+S save Ctrl+Q quit");
+        draw_text(r, 0, ROWS - 2, dim, bg, "F1-5/F9/F10 pages  F6/F5 play F7 mark Shift+F7 set  F8/Esc stop Ctrl+S/W save Ctrl+Q quit");
     }
 }
 
@@ -542,6 +542,23 @@ int main(int argc, char **argv) {
                 SDL_Keycode k = e.key.keysym.sym;
                 int nib = hex_nibble(k, mod);
                 if (ctrl && k==SDLK_q) { running=false; continue; }
+                if (ctrl && k==SDLK_w) {
+                    if (doc.data) { ui.input_active=true; ui.input_kind=1; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Save module as"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.255s", doc.path[0]?doc.path:"module.s3m"); }
+                    continue;
+                }
+                if (ctrl && k==SDLK_p) {
+                    if (doc.data) {
+                        /* approximate length: count orders until 255, rough seconds from speed/tempo */
+                        int ords=0; for(int i=0;i<doc.ord_num;i++){ if(doc.orders[i]==255) break; if(doc.orders[i]<254) ords++; }
+                        int rows = ords*64;
+                        int spd = doc.init_speed?doc.init_speed:6;
+                        int tmp = doc.init_tempo?doc.init_tempo:125;
+                        double sec = (tmp > 0) ? (rows * spd * 2.5 / tmp) : 0.0;
+                        char msg[128]; snprintf(msg,sizeof(msg),"Approx length: %d orders, ~%02d:%02d", ords, (int)sec/60, (int)sec%60);
+                        fprintf(stderr,"%s\n",msg);
+                    }
+                    continue;
+                }
                 if (k==SDLK_ESCAPE && !ui.input_active) { st3_engine_stop(); continue; }
                 if (ui.input_active) {
                     if (k==SDLK_ESCAPE) { ui.input_active=false; ui.input_buf[0]=0; continue; }
@@ -596,12 +613,15 @@ int main(int argc, char **argv) {
                 case SDLK_F4: ui.page = 3; break;
                 case SDLK_F5:
                     ui.page = 4;
-                    if (shift) { st3_engine_play(0); }
+                    {
+                        st3_engine_state_t t; st3_engine_get_state(&t);
+                        if (shift || !t.playing) st3_engine_play(0);
+                    }
                     break;
                 case SDLK_F6: {
                     st3_engine_state_t t; st3_engine_get_state(&t);
                     if (shift) st3_engine_play(t.order);
-                    else st3_engine_play(t.playing ? t.order : 0);
+                    else st3_engine_play(t.playing ? t.order : 0); /* MVP: plays from order; pattern-only play pending */
                     break;
                 }
                 case SDLK_F7:
