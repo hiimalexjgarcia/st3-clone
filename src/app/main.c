@@ -462,6 +462,7 @@ static void reload_engine(st3_doc_t *doc, const char *path){
 }
 
 int main(int argc, char **argv) {
+    char module_path_buf[1024] = {0};
     const char *module_path = NULL;
     const char *wav_out = NULL;
     const char *save_out = NULL;
@@ -546,6 +547,10 @@ int main(int argc, char **argv) {
                     if (doc.data) { ui.input_active=true; ui.input_kind=1; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Save module as"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.255s", doc.path[0]?doc.path:"module.s3m"); }
                     continue;
                 }
+                if (ctrl && k==SDLK_r) {
+                    ui.input_active=true; ui.input_kind=4; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Load module"); ui.input_buf[0]=0;
+                    continue;
+                }
                 if (ctrl && k==SDLK_p) {
                     if (doc.data) {
                         /* approximate length: count orders until 255, rough seconds from speed/tempo */
@@ -575,6 +580,17 @@ int main(int argc, char **argv) {
                             st3_doc_set_header(&doc);
                         } else if (ui.input_kind==3 && doc.data) {
                             st3_doc_set_instrument_name(&doc, ui.input_ins, ui.input_buf);
+                        } else if (ui.input_kind==4) {
+                            if (ui.input_buf[0]) {
+                                st3_doc_t nd={0};
+                                if (st3_doc_load_file(&nd, ui.input_buf)==0 && st3_engine_load_s3m_file(ui.input_buf)==0) {
+                                    st3_doc_free(&doc); doc=nd;
+                                    snprintf(module_path_buf,sizeof(module_path_buf),"%s",ui.input_buf); module_path=module_path_buf;
+                                    ui.cur_pat=0; ui.cur_row=0; ui.cur_ch=0; ui.cur_field=0; ui.top_row=0; ui.undo_len=0; ui.undo_pos=0;
+                                } else {
+                                    st3_doc_free(&nd);
+                                }
+                            }
                         }
                         ui.input_buf[0]=0;
                         continue;
