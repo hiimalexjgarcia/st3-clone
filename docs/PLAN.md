@@ -179,10 +179,10 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 5 — Quality and packaging
 
-- [~] ASan/UBSan build option and CTest smoke/unit tests added; CI workflow pending.
-- [ ] S3M fuzz corpus.
+- [x] ASan/UBSan build option, CI workflow, CTest smoke/unit/fuzz-smoke tests added.
+- [~] S3M fuzz smoke harness added; seeded corpus/long-running fuzzer pending.
 - [ ] Linux/macOS/Windows packaging.
-- [ ] User docs and attribution.
+- [~] README/plan/notices updated; dedicated user docs pending.
 
 ## Risks
 
