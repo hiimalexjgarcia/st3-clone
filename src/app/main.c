@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "engine/st3_engine.h"
 #include "engine/st3_doc.h"
@@ -170,6 +171,8 @@ typedef struct {
     bool mark_set;
     int mark_pat;
     int mark_row;
+    bool menu_open;
+    int menu_sel;
 } ui_t;
 
 static void undo_push(ui_t *ui, undo_t u){
@@ -267,7 +270,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
             snprintf(line,sizeof(line),"Orders:%3d  Patterns:%3d  Ins:%3d", doc->ord_num, doc->pat_num, doc->ins_num); draw_text(r,28,7,fg,bg,line);
             snprintf(line,sizeof(line),"Init Speed:%2d (S/s) Tempo:%3d (T/t) GVol:%02X (G/g)", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
             snprintf(line,sizeof(line),"Edit order %02X (hex, Ins/Del)", ui->cur_row); draw_text(r,28,10,dim,bg,line);
-            draw_text(r,28,12,dim,bg,"Ctrl+N song name  Ctrl+Shift+S saveas");
+            draw_text(r,28,12,dim,bg,"Ctrl+Shift+N song name  Ctrl+Shift+S saveas");
         }
         draw_text(r,2,22,dim,bg,"Up/Dn Ins/Del order  Hex edit  S/s speed T/t tempo G/g gvol");
         break;
@@ -386,7 +389,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         draw_text(r,2,8,fg,bg,"F5/Shift+F5 play song  F6 pattern  Shift+F6 play from order  F7 mark/cursor  Shift+F7 mark");
         draw_text(r,2,9,fg,bg,"F8 stop  Space pause  Esc stop  Ctrl+Q quit  Ctrl+S save  Ctrl+W saveas  Ctrl+R load");
         draw_text(r,2,10,fg,bg,"Pattern: qwerty note, . cut, hex ins/vol/cmd/info, Tab ch, F11/F12 oct, +/- step");
-        draw_text(r,2,11,fg,bg,"Edit: Ctrl+Z undo  Ctrl+Y/Ctrl+Shift+Z redo  Ctrl+N song name  Ctrl+P length");
+        draw_text(r,2,11,fg,bg,"Edit: Ctrl+Z undo  Ctrl+Y redo  Ctrl+N clear song  Ctrl+Shift+N name  Ctrl+P length");
         draw_text(r,2,12,fg,bg,"F1: Ins/Del order, S/s speed T/t tempo G/g gvol  F3: Enter rename instrument");
         break;
     default:
@@ -398,8 +401,21 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         snprintf(p,sizeof(p),"%s: %s_", ui->input_prompt, ui->input_buf);
         for(int x=0;x<COLS;x++) draw_char(r,x,ROWS-2,' ',hi,barbg);
         draw_text(r,0,ROWS-2,hi,barbg,p);
+    } else if (ui->menu_open) {
+        for(int x=0;x<COLS;x++) draw_char(r,x,ROWS-2,' ',hi,barbg);
+        draw_text(r,0,ROWS-2,hi,barbg,"MENU: L Load  S Save  Q Quit  Esc close");
     } else {
         draw_text(r, 0, ROWS - 2, dim, bg, "F1-5/F9/F10 pages  F6/F5 play F7 mark Shift+F7 set  F8/Esc stop Ctrl+S/W save Ctrl+Q quit");
+    }
+
+    if (ui->menu_open) {
+        SDL_Color mbg = {20,20,60,255};
+        for(int y=6;y<=13;y++) for(int x=22;x<=58;x++) draw_char(r,x,y,' ',hi,mbg);
+        draw_text(r,24,6,hi,mbg," ST3 Clone Main Menu ");
+        draw_text(r,24,8, ui->menu_sel==0?hi:fg, ui->menu_sel==0?curbg:mbg, " L  Load module...   ");
+        draw_text(r,24,9, ui->menu_sel==1?hi:fg, ui->menu_sel==1?curbg:mbg, " S  Save module      ");
+        draw_text(r,24,10,ui->menu_sel==2?hi:fg, ui->menu_sel==2?curbg:mbg, " Q  Quit             ");
+        draw_text(r,24,12,dim,mbg,"Enter select  Esc close");
     }
 }
 
@@ -551,6 +567,52 @@ int main(int argc, char **argv) {
                     ui.input_active=true; ui.input_kind=4; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Load module"); ui.input_buf[0]=0;
                     continue;
                 }
+                if (ctrl && k==SDLK_n && !shift) {
+                    /* ST3: Ctrl+N clears current song */
+                    st3_doc_t nd; memset(&nd,0,sizeof(nd));
+                    nd.pat_num=1; nd.ord_num=1; nd.ins_num=0; nd.init_speed=6; nd.init_tempo=125; nd.global_vol=64;
+                    memcpy(nd.name,"Untitled",8);
+                    nd.orders[0]=255;
+                    /* build minimal valid S3M */
+                    uint8_t buf[4096]; memset(buf,0,sizeof(buf));
+                    memcpy(buf, nd.name, 28); buf[28]=0x1A; buf[29]=16;
+                    buf[32]=1; buf[33]=0; /* ord_num */
+                    buf[34]=0; buf[35]=0; /* ins_num */
+                    buf[36]=1; buf[37]=0; /* pat_num */
+                    buf[40]=0; buf[41]=0; /* flags */
+                    buf[42]=0x00; buf[43]=0x13; /* cwtv */
+                    buf[44]=2; buf[45]=0; /* ffv */
+                    memcpy(buf+0x2C,"SCRM",4);
+                    buf[48]=64; buf[49]=6; buf[50]=125; buf[51]=0x10; buf[52]=0x20; buf[53]=252;
+                    for(int i=0;i<32;i++) buf[0x40+i]=255;
+                    /* orders at 96 */
+                    buf[96]=255;
+                    /* pat paraptr at 97/98 */
+                    int pat_para = (96+1+2+15)/16; /* after header+orders+patptr */
+                    buf[97]=(uint8_t)(pat_para&0xFF); buf[98]=(uint8_t)(pat_para>>8);
+                    int pat_off = pat_para*16;
+                    /* empty pattern: length 2, just end-of-row markers? minimal: 00 per row? ST3 expects packed rows */
+                    int po = pat_off + 2;
+                    for(int r=0;r<64;r++) buf[po++]=0; /* end of row */
+                    int plen = po - (pat_off+2);
+                    buf[pat_off]=plen&0xFF; buf[pat_off+1]=(plen>>8)&0xFF;
+                    int total = po;
+                    nd.data=(uint8_t*)malloc(total); memcpy(nd.data,buf,total); nd.len=total;
+                    st3_doc_free(&doc);
+                    /* load via file-like path: write temp */
+                    char tmp[]="/tmp/st3-new-XXXXXX.s3m";
+                    int fd=mkstemp(tmp); if(fd>=0){ FILE*f=fdopen(fd,"wb"); if(f){ fwrite(buf,1,total,f); fclose(f);} else close(fd);
+                        if (st3_doc_load_file(&doc,tmp)==0) { st3_engine_load_s3m_file(tmp); snprintf(module_path_buf,sizeof(module_path_buf),"%s","untitled.s3m"); module_path=module_path_buf; }
+                        remove(tmp);
+                    }
+                    st3_doc_free(&nd);
+                    ui.cur_pat=0; ui.cur_row=0; ui.cur_ch=0; ui.cur_field=0; ui.top_row=0; ui.undo_len=0; ui.undo_pos=0; ui.mark_set=false;
+                    continue;
+                }
+                if (ctrl && k==SDLK_n && shift) {
+                    if (doc.data) { ui.input_active=true; ui.input_kind=2; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Song name"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.28s",doc.name); }
+                    continue;
+                }
                 if (ctrl && k==SDLK_p) {
                     if (doc.data) {
                         /* approximate length: count orders until 255, rough seconds from speed/tempo */
@@ -564,7 +626,20 @@ int main(int argc, char **argv) {
                     }
                     continue;
                 }
-                if (k==SDLK_ESCAPE && !ui.input_active) { st3_engine_stop(); continue; }
+                if (ui.menu_open) {
+                    if (k==SDLK_ESCAPE) { ui.menu_open=false; continue; }
+                    if (k==SDLK_UP) { ui.menu_sel=(ui.menu_sel+2)%3; continue; }
+                    if (k==SDLK_DOWN) { ui.menu_sel=(ui.menu_sel+1)%3; continue; }
+                    if (k==SDLK_l || (k==SDLK_RETURN && ui.menu_sel==0)) { ui.menu_open=false; ui.input_active=true; ui.input_kind=4; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Load module"); ui.input_buf[0]=0; continue; }
+                    if (k==SDLK_s || (k==SDLK_RETURN && ui.menu_sel==1)) {
+                        ui.menu_open=false;
+                        if (doc.data) { st3_engine_state_t st; st3_engine_get_state(&st); int ord=st.order,row=st.row; bool playing=st.playing; if (st3_doc_write_back(&doc)==0 && st3_doc_save_file(&doc, doc.path)==0) { st3_engine_load_s3m_mem(doc.data,doc.len); st3_engine_goto(ord,row); if(playing) st3_engine_play(ord);} }
+                        continue;
+                    }
+                    if (k==SDLK_q || (k==SDLK_RETURN && ui.menu_sel==2)) { running=false; continue; }
+                    continue;
+                }
+                if (k==SDLK_ESCAPE && !ui.input_active) { ui.menu_open=true; ui.menu_sel=0; continue; }
                 if (ui.input_active) {
                     if (k==SDLK_ESCAPE) { ui.input_active=false; ui.input_buf[0]=0; continue; }
                     if (k==SDLK_RETURN || k==SDLK_KP_ENTER) {
@@ -715,7 +790,7 @@ int main(int argc, char **argv) {
                         if (dn) { st3_audio_set_device(dn); st3_audio_reopen(); }
                         continue;
                     }
-                    if (ctrl && k==SDLK_n && doc.data) { ui.input_active=true; ui.input_kind=2; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Song name"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.28s",doc.name); continue; }
+
                     if (ui.page==0 && doc.data && !ctrl) {
                         if (k==SDLK_s || k==SDLK_t || k==SDLK_g) {
                             int kind = (k==SDLK_s)?0:(k==SDLK_t)?1:2;
