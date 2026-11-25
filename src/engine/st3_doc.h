@@ -5,15 +5,38 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ST3DOC_MAX_ORDERS 256
+#define ST3DOC_MAX_INS 99
+#define ST3DOC_MAX_PAT 100
+
+typedef struct {
+    uint8_t note, ins, vol, cmd, info;
+} st3_cell_t;
+
 typedef struct st3_doc {
     char path[1024];
     uint8_t *data;
     size_t len;
     bool dirty;
+
+    char name[29];
+    uint16_t ord_num, ins_num, pat_num;
+    uint8_t init_speed, init_tempo, global_vol, master_vol;
+    uint8_t orders[ST3DOC_MAX_ORDERS];
+    uint16_t ins_ptr[ST3DOC_MAX_INS];
+    uint16_t pat_ptr[ST3DOC_MAX_PAT];
+
+    /* decoded patterns: pat_num * 64 rows * 32 channels */
+    st3_cell_t *patterns; /* [pat][row][ch] */
 } st3_doc_t;
 
 int st3_doc_load_file(st3_doc_t *doc, const char *path);
 int st3_doc_save_file(st3_doc_t *doc, const char *path);
 void st3_doc_free(st3_doc_t *doc);
+int st3_doc_decode_patterns(st3_doc_t *doc);
+int st3_doc_encode_pattern(const st3_doc_t *doc, int pat, uint8_t **out, size_t *out_len);
+int st3_doc_write_back(st3_doc_t *doc); /* rebuild data from decoded state for save/reload */
+st3_cell_t *st3_doc_cell(st3_doc_t *doc, int pat, int row, int ch);
+const char *st3_doc_instrument_name(const st3_doc_t *doc, int ins1);
 
 #endif

@@ -148,78 +148,167 @@ static void draw_hline(SDL_Renderer *r, int row, SDL_Color fg, SDL_Color bg) {
     for (int c = 0; c < COLS; c++) draw_char(r, c, row, '-', fg, bg);
 }
 
-static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, const char *loaded_path) {
+typedef struct { int pat,row,ch,field; uint8_t before,after; } undo_t;
+#define UNDO_MAX 1024
+
+typedef struct {
+    int page;
+    int cur_pat, cur_row, cur_ch, cur_field; /* field 0=note 1=ins 2=vol 3=cmd 4=info */
+    int top_row;
+    undo_t undo[UNDO_MAX];
+    int undo_len, undo_pos;
+} ui_t;
+
+static void undo_push(ui_t *ui, int pat,int row,int ch,int field,uint8_t before,uint8_t after){
+    if(before==after) return;
+    if(ui->undo_pos < ui->undo_len) ui->undo_len = ui->undo_pos;
+    if(ui->undo_len < UNDO_MAX) { ui->undo[ui->undo_len++] = (undo_t){pat,row,ch,field,before,after}; ui->undo_pos=ui->undo_len; }
+    else { memmove(ui->undo, ui->undo+1, sizeof(undo_t)*(UNDO_MAX-1)); ui->undo[UNDO_MAX-1]=(undo_t){pat,row,ch,field,before,after}; ui->undo_pos=ui->undo_len=UNDO_MAX; }
+}
+static uint8_t *cell_field(st3_cell_t *c,int field){
+    switch(field){case 0:return &c->note;case 1:return &c->ins;case 2:return &c->vol;case 3:return &c->cmd;case 4:return &c->info;default:return &c->note;}
+}
+static void apply_undo(st3_doc_t *doc, ui_t *ui, bool redo){
+    if(!redo && ui->undo_pos<=0) return;
+    if(redo && ui->undo_pos>=ui->undo_len) return;
+    undo_t *u = redo ? &ui->undo[ui->undo_pos++] : &ui->undo[--ui->undo_pos];
+    st3_cell_t *c = st3_doc_cell(doc,u->pat,u->row,u->ch);
+    if(!c) return;
+    *cell_field(c,u->field) = redo ? u->after : u->before;
+    ui->cur_pat=u->pat; ui->cur_row=u->row; ui->cur_ch=u->ch; ui->cur_field=u->field;
+    doc->dirty=true;
+}
+
+static void cell_text(const st3_cell_t *c, char out[13]) {
+    /* "C-4 01 20 A08" style compact: "C-4 01 20 A08" => 12 chars */
+    static const char *notes[]={"C-","C#","D-","D#","E-","F-","F#","G-","G#","A-","A#","B-"};
+    if(!c || c->note==0) { out[0]='.';out[1]='.';out[2]='.'; }
+    else if(c->note==255) { out[0]='=';out[1]='=';out[2]='='; }
+    else if(c->note==254) { out[0]='^';out[1]='^';out[2]='^'; }
+    else { int sem=(c->note&0xF); int oct=(c->note>>4); if(sem>=1&&sem<=12){out[0]=notes[sem-1][0];out[1]=notes[sem-1][1];out[2]=(char)('0'+oct);} else {out[0]='?';out[1]='?';out[2]='?';} }
+    out[3]=' ';
+    if(c && c->ins) snprintf(out+4,3,"%02X",c->ins); else {out[4]='.';out[5]='.';}
+    out[6]=' ';
+    if(c && c->vol) snprintf(out+7,3,"%02X",c->vol); else {out[7]='.';out[8]='.';}
+    out[9]=' ';
+    if(c && (c->cmd||c->info)) { char cc = c->cmd?('@'+c->cmd):'.'; out[10]=cc; snprintf(out+11,3,"%02X",c->info); }
+    else { out[10]='.';out[11]='.';out[12]='.'; }
+    out[13]=0;
+}
+
+static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, const st3_doc_t *doc, ui_t *ui, const char *loaded_path) {
     SDL_Color fg = {198, 198, 198, 255};
     SDL_Color hi = {120, 220, 255, 255};
     SDL_Color dim = {120, 120, 120, 255};
     SDL_Color bg = {0, 0, 32, 255};
     SDL_Color barbg = {20, 40, 80, 255};
+    SDL_Color curbg = {60, 60, 120, 255};
+    SDL_Color playbg = {30, 70, 40, 255};
     char line[128];
 
     SDL_SetRenderDrawColor(r, bg.r, bg.g, bg.b, 255);
     SDL_RenderClear(r);
     for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++) draw_char(r, x, y, ' ', fg, bg);
 
-    snprintf(line, sizeof(line), " Scream Tracker 3 Clone | %s (%s) | Esc:Menu Ctrl+Q:Quit F6:Play F7:Pause F8:Stop ", PAGES[page].name, PAGES[page].key);
+    snprintf(line, sizeof(line), " Scream Tracker 3 Clone | %s (%s) | %s%s", PAGES[page].name, PAGES[page].key, doc&&doc->dirty?"*":"", doc?doc->name:"");
     for (int x = 0; x < COLS; x++) draw_char(r, x, 0, ' ', hi, barbg);
     draw_text(r, 0, 0, hi, barbg, line);
 
-    snprintf(line, sizeof(line), "Module: %-28.28s Order:%03d Pat:%03d Row:%02d Spd:%02d Tmp:%03d Vol:%02d",
-             st->module_loaded ? st->module_name : "<none>", st->order, st->pattern, st->row, st->speed, st->tempo, st->global_volume);
+    snprintf(line, sizeof(line), "Ord:%03d Pat:%03d Row:%02d Spd:%02d Tmp:%03d Vol:%02X  %s%s  Err:%s",
+             st->order, st->pattern, st->row, st->speed, st->tempo, st->global_volume,
+             st->playing ? "PLAY" : "STOP", st->paused ? "/PAUSE" : "", st3_engine_last_error());
     draw_text(r, 0, 2, fg, bg, line);
-    snprintf(line, sizeof(line), "Engine: %s  Mix:%d/%d  Card:%d  PCM:%d OPL:%d  %s%s  Err:%s",
-             st->initialized ? "ready" : "init-fail", st->mix_rate, st->mix_buffer_frames, st->soundcard,
-             st->pcm_voices, st->opl_voices, st->playing ? "PLAY" : "STOP", st->paused ? " PAUSED" : "", st3_engine_last_error());
+    snprintf(line, sizeof(line), "Mix:%d/%d PCM:%d OPL:%d  File:%.40s", st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices, loaded_path?loaded_path:"");
     draw_text(r, 0, 3, dim, bg, line);
-    if (loaded_path && *loaded_path) { snprintf(line, sizeof(line), "File: %.73s", loaded_path); draw_text(r, 0, 4, dim, bg, line); }
-    draw_hline(r, 5, dim, bg);
+    draw_hline(r, 4, dim, bg);
 
     switch (page) {
-    case 0:
-        draw_text(r, 2, 7, hi, bg, "Orders                  Global Variables");
-        for (int i=0;i<10;i++) {
-            int ord = st->order - 2 + i;
-            char b[40];
-            if (ord < 0) snprintf(b,sizeof(b),"    --");
-            else snprintf(b,sizeof(b)," %02X %02X%s", ord, ord /* placeholder pattern */, ord==st->order?"<":" ");
-            draw_text(r, 2, 8+i, ord==st->order?hi:fg, bg, b);
+    case 0: {
+        draw_text(r, 2, 5, hi, bg, "Orders                  Global");
+        int start = st->order - 5; if (start < 0) start = 0;
+        for (int i=0;i<16 && start+i < (doc?doc->ord_num:0); i++) {
+            int o = start+i; uint8_t v = doc->orders[o];
+            char b[32]; snprintf(b,sizeof(b)," %02X: %02X %s", o, v, o==st->order?"<":" ");
+            draw_text(r, 2, 6+i, o==st->order?hi:fg, bg, b);
         }
-        snprintf(line,sizeof(line),"Tempo: %3d  Speed: %2d", st->tempo, st->speed); draw_text(r, 28, 8, fg, bg, line);
-        snprintf(line,sizeof(line),"Global Vol: %02X", st->global_volume); draw_text(r, 28, 9, fg, bg, line);
-        snprintf(line,sizeof(line),"Order: %02X  Pattern: %02X  Row: %02X", st->order, st->pattern, st->row); draw_text(r, 28,10, fg, bg, line);
-        draw_text(r, 2,19, dim, bg, "Left/Right: order  Home: restart  F6 play F7/Space pause F8 stop");
+        if (doc) {
+            snprintf(line,sizeof(line),"Song: %.28s", doc->name); draw_text(r, 28,6,fg,bg,line);
+            snprintf(line,sizeof(line),"Orders:%3d  Patterns:%3d  Ins:%3d", doc->ord_num, doc->pat_num, doc->ins_num); draw_text(r,28,7,fg,bg,line);
+            snprintf(line,sizeof(line),"Init Speed:%2d Tempo:%3d GVol:%02X", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
+        }
+        draw_text(r,2,22,dim,bg,"Left/Right order  Home restart  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo");
         break;
-    case 1:
-        draw_text(r, 2, 7, hi, bg, "Row  Ch01  Ch02  Ch03  Ch04  Ch05  Ch06  Ch07  Ch08");
-        draw_text(r, 2, 8, fg, bg, "00 | ... .. .. | ... .. .. | ... .. .. | ... .. ..");
-        draw_text(r, 2, 9, fg, bg, "01 | ... .. .. | ... .. .. | ... .. .. | ... .. ..");
-        draw_text(r, 2,11, dim, bg, "Pattern editor will bind to st3_engine state and S3M cells.");
-        break;
-    case 2:
-        draw_text(r, 2, 7, hi, bg, "Instrument List");
-        draw_text(r, 2, 8, fg, bg, "01  <empty sample/instrument slot>");
-        draw_text(r, 2,10, dim, bg, "S3M sample + AdLib instrument editing planned.");
-        break;
-    case 3:
-        draw_text(r, 2, 7, hi, bg, "Instrument Library");
-        draw_text(r, 2, 8, fg, bg, "Directory browser to be integrated from Schism/file widget layer.");
-        break;
-    case 4:
-        draw_text(r, 2, 7, hi, bg, "Info Screen");
-        draw_text(r, 2, 8, fg, bg, "Song message / technical info / scopes planned.");
-        break;
-    case 5:
-        draw_text(r, 2, 7, hi, bg, "Status / Setup");
-        draw_text(r, 2, 8, fg, bg, "Audio device, mix rate, soundcard mode, keymap, palette.");
-        break;
-    case 6:
-        draw_text(r, 2, 7, hi, bg, "Quick Help");
-        draw_text(r, 2, 8, fg, bg, "F1-F5/F9/F10 switch pages   Ctrl+Q quit   Esc menu(planned)");
-        draw_text(r, 2,10, dim, bg, "Reference: ST3.DOC/TECH.DOC + DOSBox captures (not redistributed).");
-        break;
-    default: break;
     }
-    draw_text(r, 0, ROWS - 2, dim, bg, "F6 play F7/Space pause F8 stop Left/Right order Home restart Ctrl+Q quit");
+    case 1: {
+        int pat = ui->cur_pat;
+        if (doc && pat >= doc->pat_num) pat = doc->pat_num?doc->pat_num-1:0;
+        snprintf(line,sizeof(line),"Pattern %02X  Row %02X  Ch %02X  (arrows move, hex edit, Ctrl+S save)", pat, ui->cur_row, ui->cur_ch);
+        draw_text(r,1,5,hi,bg,line);
+        draw_text(r,1,6,dim,bg,"Row  Ch00         Ch01         Ch02         Ch03");
+        if (ui->cur_row < ui->top_row) ui->top_row = ui->cur_row;
+        if (ui->cur_row >= ui->top_row + 15) ui->top_row = ui->cur_row - 14;
+        for (int i=0;i<15;i++) {
+            int row = ui->top_row + i; if (row>=64) break;
+            char rb[4]; snprintf(rb,sizeof(rb),"%02X",row);
+            SDL_Color rbg = (st->playing && row==st->row && pat==st->pattern) ? playbg : bg;
+            draw_text(r,1,7+i, row==st->row?hi:fg, rbg, rb);
+            for (int ch=0; ch<4; ch++) {
+                st3_cell_t *c = doc ? st3_doc_cell((st3_doc_t*)doc, pat, row, ch) : NULL;
+                char ct[16]; cell_text(c, ct);
+                /* draw 12 chars */
+                int cx = 5 + ch*13;
+                SDL_Color cbg = (row==ui->cur_row && ch==ui->cur_ch) ? curbg : rbg;
+                for(int k=0;k<12 && cx+k<COLS;k++) draw_char(r,cx+k,7+i,(unsigned char)ct[k], fg, cbg);
+            }
+        }
+        draw_text(r,2,22,dim,bg,"Tab next ch  PgUp/Dn row+-16  Ctrl+Z/Y undo/redo  Ctrl+S save+reload");
+        break;
+    }
+    case 2: {
+        draw_text(r,2,5,hi,bg,"Instrument List");
+        int top = ui->cur_row;
+        if (top > (doc?doc->ins_num:0)-10) top = (doc?doc->ins_num:0)-10;
+        if (top < 0) top = 0;
+        for (int i=0;i<16;i++) {
+            int ins = top+i+1;
+            if (!doc || ins>doc->ins_num) break;
+            const char *nm = st3_doc_instrument_name(doc, ins);
+            snprintf(line,sizeof(line)," %02d  %.60s", ins, nm?nm:"");
+            draw_text(r,2,6+i, ins==ui->cur_row+1?hi:fg, bg, line);
+        }
+        break;
+    }
+    default:
+        draw_text(r,2,7,dim,bg,"Page not yet implemented."); break;
+    }
+
+    draw_text(r, 0, ROWS - 2, dim, bg, "F1 orders F2 pattern F3 instruments F6 play F7 pause F8 stop Ctrl+S save Ctrl+Q quit");
+}
+
+static int hex_nibble(SDL_Keycode k, SDL_Keymod mod){
+    (void)mod;
+    if(k>=SDLK_0&&k<=SDLK_9) return k-SDLK_0;
+    if(k>=SDLK_a&&k<=SDLK_f) return 10+k-SDLK_a;
+    return -1;
+}
+
+static void edit_cell(st3_doc_t *doc, ui_t *ui, int nibble, bool high){
+    st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, ui->cur_ch);
+    if(!c) return;
+    uint8_t *f = cell_field(c, ui->cur_field);
+    uint8_t before=*f, after;
+    if(high) after = (uint8_t)((*f & 0x0F) | ((nibble&0xF)<<4));
+    else     after = (uint8_t)((*f & 0xF0) | (nibble&0xF));
+    if(before==after) return;
+    undo_push(ui, ui->cur_pat,ui->cur_row,ui->cur_ch,ui->cur_field,before,after);
+    *f=after; doc->dirty=true;
+}
+
+static void reload_engine(st3_doc_t *doc, const char *path){
+    if(!doc) return;
+    if(st3_doc_write_back(doc)!=0) return;
+    st3_engine_load_s3m_mem(doc->data, doc->len);
+    (void)path;
 }
 
 int main(int argc, char **argv) {
@@ -267,6 +356,8 @@ int main(int argc, char **argv) {
     }
 
     st3_doc_t doc = {0};
+    ui_t ui; memset(&ui,0,sizeof(ui));
+    ui.cur_pat = 0; ui.cur_row = 0; ui.cur_ch = 0; ui.cur_field = 1; /* default ins */
     if (st3_engine_init(44100, 1024, 0) != 0)
         fprintf(stderr, "st3_engine_init warning: %s\n", st3_engine_last_error());
     if (module_path) {
@@ -277,7 +368,7 @@ int main(int argc, char **argv) {
     }
 
     bool running = true;
-    int page = 0;
+    bool hex_high = true;
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -285,29 +376,65 @@ int main(int argc, char **argv) {
             if (e.type == SDL_KEYDOWN) {
                 SDL_Keymod mod = e.key.keysym.mod;
                 bool ctrl = (mod & KMOD_CTRL) != 0;
-                switch (e.key.keysym.sym) {
-                case SDLK_q: if (ctrl) running = false; break;
-                case SDLK_F1: page = 0; break;
-                case SDLK_F2: page = 1; break;
-                case SDLK_F3: page = 2; break;
-                case SDLK_F4: page = 3; break;
-                case SDLK_F5: page = 4; break;
+                bool shift = (mod & KMOD_SHIFT) != 0;
+                SDL_Keycode k = e.key.keysym.sym;
+                int nib = hex_nibble(k, mod);
+                if (ctrl && k==SDLK_q) { running=false; continue; }
+                if (ctrl && k==SDLK_s) {
+                    if (doc.data) {
+                        if (st3_doc_write_back(&doc)==0 && st3_doc_save_file(&doc, doc.path)==0) {
+                            st3_engine_load_s3m_mem(doc.data, doc.len);
+                        }
+                    }
+                    continue;
+                }
+                if (ctrl && k==SDLK_z) { apply_undo(&doc,&ui,false); reload_engine(&doc,module_path); continue; }
+                if (ctrl && (k==SDLK_y || (shift && k==SDLK_z))) { apply_undo(&doc,&ui,true); reload_engine(&doc,module_path); continue; }
+                switch (k) {
+                case SDLK_F1: ui.page = 0; break;
+                case SDLK_F2: ui.page = 1; break;
+                case SDLK_F3: ui.page = 2; break;
+                case SDLK_F4: ui.page = 3; break;
+                case SDLK_F5: ui.page = 4; break;
                 case SDLK_F6: st3_engine_play(0); break;
                 case SDLK_F7: st3_engine_toggle_pause(); break;
                 case SDLK_F8: st3_engine_stop(); break;
-                case SDLK_F9: page = 5; break;
-                case SDLK_F10: page = 6; break;
+                case SDLK_F9: ui.page = 5; break;
+                case SDLK_F10: ui.page = 6; break;
                 case SDLK_SPACE: st3_engine_toggle_pause(); break;
-                case SDLK_LEFT: { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order>0?t.order-1:0,0); } break;
-                case SDLK_RIGHT:{ st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order+1,0); } break;
-                case SDLK_HOME:  st3_engine_goto(0,0); break;
-                default: break;
+                case SDLK_LEFT:
+                    if (ui.page==1) { if(ui.cur_field>0) ui.cur_field--; else if(ui.cur_ch>0){ui.cur_ch--; ui.cur_field=4;} hex_high=true; }
+                    else { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order>0?t.order-1:0,0); }
+                    break;
+                case SDLK_RIGHT:
+                    if (ui.page==1) { if(ui.cur_field<4) ui.cur_field++; else if(ui.cur_ch<31){ui.cur_ch++; ui.cur_field=0;} hex_high=true; }
+                    else { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order+1,0); }
+                    break;
+                case SDLK_UP: if(ui.cur_row>0) ui.cur_row--; hex_high=true; break;
+                case SDLK_DOWN: if(ui.cur_row<63) ui.cur_row++; hex_high=true; break;
+                case SDLK_PAGEUP: ui.cur_row = ui.cur_row>=16?ui.cur_row-16:0; hex_high=true; break;
+                case SDLK_PAGEDOWN: ui.cur_row = ui.cur_row+16<64?ui.cur_row+16:63; hex_high=true; break;
+                case SDLK_HOME: if(ui.page==1) ui.cur_row=0; else st3_engine_goto(0,0); hex_high=true; break;
+                case SDLK_END: if(ui.page==1) ui.cur_row=63; hex_high=true; break;
+                case SDLK_TAB: ui.cur_ch = (ui.cur_ch + (shift?-1:1) + 32) % 32; hex_high=true; break;
+                default:
+                    if (ui.page==1 && nib>=0 && doc.data) {
+                        /* simple hex edit for ins/vol/cmd/info; note field uses nibble as octave/sem not handled fully */
+                        if (ui.cur_field>=1) {
+                            edit_cell(&doc,&ui,nib,hex_high);
+                            hex_high = !hex_high;
+                            if (hex_high) { /* moved to next field after low nibble? keep on same */ }
+                            reload_engine(&doc,module_path);
+                        }
+                    }
+                    break;
                 }
             }
         }
         st3_engine_state_t st;
         st3_engine_get_state(&st);
-        draw_page(ren, page, &st, module_path);
+        if (st.playing) { ui.cur_row = st.row; ui.cur_pat = st.pattern; }
+        draw_page(ren, ui.page, &st, &doc, &ui, module_path);
         SDL_RenderPresent(ren);
         SDL_Delay(16);
     }

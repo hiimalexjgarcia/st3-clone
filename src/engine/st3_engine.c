@@ -8,6 +8,9 @@
 #include "digdata.h"
 #include <SDL2/SDL.h>
 
+void lockMixer(void);
+void unlockMixer(void);
+
 static char g_last_error[256] = "ok";
 static bool g_initialized = false;
 static bool g_module_loaded = false;

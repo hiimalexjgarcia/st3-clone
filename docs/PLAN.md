@@ -162,10 +162,10 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 3 — Document/editing MVP
 
-- [ ] S3M load/save through selected document model.
-- [ ] Pattern editor cell entry, order editing, instrument/sample metadata.
-- [ ] Undo/redo command stack.
-- [ ] Live edit while playing with engine lock.
+- [x] S3M load/save through document model (`st3_doc`: decode/encode patterns, conservative rewrite, save/reload).
+- [~] Pattern editor basic hex cell editing (ins/vol/cmd/info), instrument list view, order view; full ST3 note entry/order editing pending.
+- [x] Undo/redo command stack (Ctrl+Z/Ctrl+Y) for cell edits.
+- [x] Live edit while playing: save/reload applies via engine load; engine state reads locked (finer-grained lock discipline pending).
 
 ### Phase 4 — ST3 UI coverage
 
