@@ -277,3 +277,34 @@ const char *st3_doc_instrument_name(const st3_doc_t *doc, int ins1) {
     buf[28] = 0;
     return buf;
 }
+
+int st3_doc_instrument_type(const st3_doc_t *doc, int ins1) {
+    if (!doc || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    size_t off = (size_t)pp * 16u;
+    if (off >= doc->len) return -1;
+    return doc->data[off];
+}
+
+int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    size_t off = (size_t)pp * 16u;
+    if (off + 0x30 + 28 > doc->len) return -1;
+    memset(doc->data + off + 0x30, 0, 28);
+    if (name) {
+        size_t n = strlen(name); if (n > 28) n = 28;
+        memcpy(doc->data + off + 0x30, name, n);
+    }
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_set_header(st3_doc_t *doc) {
+    if (!doc || !doc->data || doc->len < 0x60) return -1;
+    memset(doc->data, 0, 28);
+    memcpy(doc->data, doc->name, 28);
+    doc->data[0x30]=doc->global_vol; doc->data[0x31]=doc->init_speed; doc->data[0x32]=doc->init_tempo; doc->data[0x33]=doc->master_vol;
+    doc->dirty = true;
+    return 0;
+}

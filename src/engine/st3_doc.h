@@ -38,5 +38,8 @@ int st3_doc_encode_pattern(const st3_doc_t *doc, int pat, uint8_t **out, size_t 
 int st3_doc_write_back(st3_doc_t *doc); /* rebuild data from decoded state for save/reload */
 st3_cell_t *st3_doc_cell(st3_doc_t *doc, int pat, int row, int ch);
 const char *st3_doc_instrument_name(const st3_doc_t *doc, int ins1);
+int st3_doc_instrument_type(const st3_doc_t *doc, int ins1);
+int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name);
+int st3_doc_set_header(st3_doc_t *doc); /* apply name/global/speed/tempo/master to data buffer */
 
 #endif

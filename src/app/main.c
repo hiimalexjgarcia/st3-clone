@@ -148,8 +148,9 @@ static void draw_hline(SDL_Renderer *r, int row, SDL_Color fg, SDL_Color bg) {
     for (int c = 0; c < COLS; c++) draw_char(r, c, row, '-', fg, bg);
 }
 
-typedef struct { int pat,row,ch,field; uint8_t before,after; } undo_t;
-#define UNDO_MAX 1024
+typedef enum { U_CELL=0, U_ORDER=1, U_GLOB=2 } undo_kind_t;
+typedef struct { undo_kind_t kind; int a,b,c,d; int before,after; } undo_t;
+#define UNDO_MAX 2048
 
 typedef struct {
     int page;
@@ -159,13 +160,22 @@ typedef struct {
     int edit_step;
     undo_t undo[UNDO_MAX];
     int undo_len, undo_pos;
+    /* input prompt */
+    bool input_active;
+    char input_buf[256];
+    char input_prompt[64];
+    int input_kind; /* 1=saveas,2=songname,3=insname */
+    int input_ins;
 } ui_t;
 
-static void undo_push(ui_t *ui, int pat,int row,int ch,int field,uint8_t before,uint8_t after){
-    if(before==after) return;
+static void undo_push(ui_t *ui, undo_t u){
+    if(u.before==u.after) return;
     if(ui->undo_pos < ui->undo_len) ui->undo_len = ui->undo_pos;
-    if(ui->undo_len < UNDO_MAX) { ui->undo[ui->undo_len++] = (undo_t){pat,row,ch,field,before,after}; ui->undo_pos=ui->undo_len; }
-    else { memmove(ui->undo, ui->undo+1, sizeof(undo_t)*(UNDO_MAX-1)); ui->undo[UNDO_MAX-1]=(undo_t){pat,row,ch,field,before,after}; ui->undo_pos=ui->undo_len=UNDO_MAX; }
+    if(ui->undo_len < UNDO_MAX) { ui->undo[ui->undo_len++] = u; ui->undo_pos=ui->undo_len; }
+    else { memmove(ui->undo, ui->undo+1, sizeof(undo_t)*(UNDO_MAX-1)); ui->undo[UNDO_MAX-1]=u; ui->undo_pos=ui->undo_len=UNDO_MAX; }
+}
+static void undo_push_cell(ui_t *ui, int pat,int row,int ch,int field,uint8_t before,uint8_t after){
+    undo_t u={.kind=U_CELL,.a=pat,.b=row,.c=ch,.d=field,.before=before,.after=after}; undo_push(ui,u);
 }
 static uint8_t *cell_field(st3_cell_t *c,int field){
     switch(field){case 0:return &c->note;case 1:return &c->ins;case 2:return &c->vol;case 3:return &c->cmd;case 4:return &c->info;default:return &c->note;}
@@ -174,10 +184,21 @@ static void apply_undo(st3_doc_t *doc, ui_t *ui, bool redo){
     if(!redo && ui->undo_pos<=0) return;
     if(redo && ui->undo_pos>=ui->undo_len) return;
     undo_t *u = redo ? &ui->undo[ui->undo_pos++] : &ui->undo[--ui->undo_pos];
-    st3_cell_t *c = st3_doc_cell(doc,u->pat,u->row,u->ch);
-    if(!c) return;
-    *cell_field(c,u->field) = redo ? u->after : u->before;
-    ui->cur_pat=u->pat; ui->cur_row=u->row; ui->cur_ch=u->ch; ui->cur_field=u->field;
+    int val = redo ? u->after : u->before;
+    if (u->kind==U_CELL) {
+        st3_cell_t *c = st3_doc_cell(doc,u->a,u->b,u->c);
+        if(!c) return;
+        *cell_field(c,u->d) = (uint8_t)val;
+        ui->cur_pat=u->a; ui->cur_row=u->b; ui->cur_ch=u->c; ui->cur_field=u->d;
+    } else if (u->kind==U_ORDER) {
+        if (u->a>=0 && u->a < doc->ord_num) { doc->orders[u->a] = (uint8_t)val; ui->cur_row=u->a; ui->page=0; }
+    } else if (u->kind==U_GLOB) {
+        /* a: 0=speed 1=tempo 2=gvol 3=songname handled separately not here */
+        if (u->a==0) doc->init_speed=(uint8_t)val;
+        else if (u->a==1) doc->init_tempo=(uint8_t)val;
+        else if (u->a==2) doc->global_vol=(uint8_t)val;
+        st3_doc_set_header(doc);
+    }
     doc->dirty=true;
 }
 
@@ -240,10 +261,11 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         if (doc) {
             snprintf(line,sizeof(line),"Song: %.28s", doc->name); draw_text(r, 28,6,fg,bg,line);
             snprintf(line,sizeof(line),"Orders:%3d  Patterns:%3d  Ins:%3d", doc->ord_num, doc->pat_num, doc->ins_num); draw_text(r,28,7,fg,bg,line);
-            snprintf(line,sizeof(line),"Init Speed:%2d Tempo:%3d GVol:%02X", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
-            snprintf(line,sizeof(line),"Edit order %02X (hex, +/- , Del=255)", ui->cur_row); draw_text(r,28,10,dim,bg,line);
+            snprintf(line,sizeof(line),"Init Speed:%2d (S/s) Tempo:%3d (T/t) GVol:%02X (G/g)", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
+            snprintf(line,sizeof(line),"Edit order %02X (hex, Ins/Del)", ui->cur_row); draw_text(r,28,10,dim,bg,line);
+            draw_text(r,28,12,dim,bg,"Ctrl+N song name  Ctrl+Shift+S saveas");
         }
-        draw_text(r,2,22,dim,bg,"Up/Dn Ins/Del order  Hex edit  Ctrl+S save  Left/Right play order");
+        draw_text(r,2,22,dim,bg,"Up/Dn Ins/Del order  Hex edit  S/s speed T/t tempo G/g gvol");
         break;
     }
     case 1: {
@@ -275,24 +297,36 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         break;
     }
     case 2: {
-        draw_text(r,2,5,hi,bg,"Instrument List");
+        draw_text(r,2,5,hi,bg,"Instrument List  (Enter rename)");
         int top = ui->cur_row;
-        if (top > (doc?doc->ins_num:0)-10) top = (doc?doc->ins_num:0)-10;
+        int insn = doc?doc->ins_num:0;
+        if (top > insn-10) top = insn-10;
         if (top < 0) top = 0;
         for (int i=0;i<16;i++) {
             int ins = top+i+1;
-            if (!doc || ins>doc->ins_num) break;
+            if (!doc || ins>insn) break;
             const char *nm = st3_doc_instrument_name(doc, ins);
-            snprintf(line,sizeof(line)," %02d  %.60s", ins, nm?nm:"");
-            draw_text(r,2,6+i, ins==ui->cur_row+1?hi:fg, bg, line);
+            int t = st3_doc_instrument_type(doc, ins);
+            const char *ts = (t==1)?"SMP":(t>=2&&t<=7)?"ADL":"---";
+            snprintf(line,sizeof(line)," %02d %-3s %.56s", ins, ts, nm?nm:"");
+            SDL_Color cbg = (ins==ui->cur_row+1)?curbg:bg;
+            draw_text(r,2,6+i, ins==ui->cur_row+1?hi:fg, cbg, line);
         }
+        draw_text(r,2,22,dim,bg,"Up/Dn select  Enter rename  Ctrl+S save");
         break;
     }
     default:
         draw_text(r,2,7,dim,bg,"Page not yet implemented."); break;
     }
 
-    draw_text(r, 0, ROWS - 2, dim, bg, "F1 orders F2 pattern F3 instruments F6 play F7 pause F8 stop Ctrl+S save Ctrl+Q quit");
+    if (ui->input_active) {
+        char p[400];
+        snprintf(p,sizeof(p),"%s: %s_", ui->input_prompt, ui->input_buf);
+        for(int x=0;x<COLS;x++) draw_char(r,x,ROWS-2,' ',hi,barbg);
+        draw_text(r,0,ROWS-2,hi,barbg,p);
+    } else {
+        draw_text(r, 0, ROWS - 2, dim, bg, "F1-F3 F6 play F7 pause F8 stop Ctrl+S save Ctrl+Shift+S saveas Ctrl+Q quit");
+    }
 }
 
 static int hex_nibble(SDL_Keycode k, SDL_Keymod mod){
@@ -332,7 +366,7 @@ static void edit_cell(st3_doc_t *doc, ui_t *ui, int nibble, bool high){
     if(high) after = (uint8_t)((*f & 0x0F) | ((nibble&0xF)<<4));
     else     after = (uint8_t)((*f & 0xF0) | (nibble&0xF));
     if(before==after) return;
-    undo_push(ui, ui->cur_pat,ui->cur_row,ui->cur_ch,ui->cur_field,before,after);
+    undo_push_cell(ui, ui->cur_pat,ui->cur_row,ui->cur_ch,ui->cur_field,before,after);
     *f=after; doc->dirty=true;
 }
 
@@ -434,6 +468,38 @@ int main(int argc, char **argv) {
                 SDL_Keycode k = e.key.keysym.sym;
                 int nib = hex_nibble(k, mod);
                 if (ctrl && k==SDLK_q) { running=false; continue; }
+                if (ui.input_active) {
+                    if (k==SDLK_ESCAPE) { ui.input_active=false; ui.input_buf[0]=0; continue; }
+                    if (k==SDLK_RETURN || k==SDLK_KP_ENTER) {
+                        ui.input_active=false;
+                        if (ui.input_kind==1 && doc.data) { /* saveas */
+                            st3_engine_state_t st; st3_engine_get_state(&st); int ord=st.order,row=st.row; bool playing=st.playing;
+                            if (st3_doc_write_back(&doc)==0 && st3_doc_save_file(&doc, ui.input_buf)==0) {
+                                st3_engine_load_s3m_mem(doc.data, doc.len);
+                                st3_engine_goto(ord,row); if(playing) st3_engine_play(ord);
+                            }
+                        } else if (ui.input_kind==2 && doc.data) {
+                            memset(doc.name,0,sizeof(doc.name)); snprintf(doc.name,sizeof(doc.name),"%.28s",ui.input_buf);
+                            st3_doc_set_header(&doc);
+                        } else if (ui.input_kind==3 && doc.data) {
+                            st3_doc_set_instrument_name(&doc, ui.input_ins, ui.input_buf);
+                        }
+                        ui.input_buf[0]=0;
+                        continue;
+                    }
+                    if (k==SDLK_BACKSPACE) { size_t L=strlen(ui.input_buf); if(L) ui.input_buf[L-1]=0; continue; }
+                    if (!ctrl) {
+                        char c=0;
+                        if (k>=SDLK_SPACE && k<=SDLK_z) c = (char)k;
+                        if (k>=SDLK_a && k<=SDLK_z && (shift || (mod&KMOD_CAPS))) c = (char)(k-SDLK_a+'A');
+                        if (c) { size_t L=strlen(ui.input_buf); if(L+1<sizeof(ui.input_buf)){ ui.input_buf[L]=c; ui.input_buf[L+1]=0; } }
+                    }
+                    continue;
+                }
+                if (ctrl && shift && k==SDLK_s) {
+                    if (doc.data) { ui.input_active=true; ui.input_kind=1; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Save as"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.255s", doc.path[0]?doc.path:"module.s3m"); }
+                    continue;
+                }
                 if (ctrl && k==SDLK_s) {
                     if (doc.data) {
                         st3_engine_state_t st; st3_engine_get_state(&st);
@@ -482,8 +548,14 @@ int main(int argc, char **argv) {
                 case SDLK_TAB: ui.cur_ch = (ui.cur_ch + (shift?-1:1) + 32) % 32; hex_high=true; break;
                 case SDLK_F11: if(ui.base_oct>0) ui.base_oct--; break;
                 case SDLK_F12: if(ui.base_oct<7) ui.base_oct++; break;
-                case SDLK_PLUS: case SDLK_KP_PLUS: if(ui.edit_step<16) ui.edit_step++; break;
-                case SDLK_MINUS: case SDLK_KP_MINUS: if(ui.edit_step>0) ui.edit_step--; break;
+                case SDLK_PLUS: case SDLK_KP_PLUS: case SDLK_EQUALS:
+                    if (ui.page==0 && doc.data) {
+                        /* no-op here; +/- handled in default for globals? keep simple */ ui.edit_step = ui.edit_step<16?ui.edit_step+1:16;
+                    } else if(ui.edit_step<16) ui.edit_step++;
+                    break;
+                case SDLK_MINUS: case SDLK_KP_MINUS:
+                    if(ui.edit_step>0) ui.edit_step--;
+                    break;
                 case SDLK_INSERT:
                     if (ui.page==0 && doc.data && doc.ord_num < ST3DOC_MAX_ORDERS) {
                         int at = ui.cur_row < 0 ? 0 : ui.cur_row;
@@ -502,14 +574,38 @@ int main(int argc, char **argv) {
                         doc.dirty=true; reload_engine(&doc,module_path);
                     } else if (ui.page==1 && doc.data) {
                         st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
-                        if(c){ uint8_t *f=cell_field(c,ui.cur_field); uint8_t b=*f; if(b){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,ui.cur_field,b,0); *f=0; doc.dirty=true; reload_engine(&doc,module_path);} }
+                        if(c){ uint8_t *f=cell_field(c,ui.cur_field); uint8_t b=*f; if(b){ undo_push_cell(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,ui.cur_field,b,0); *f=0; doc.dirty=true; reload_engine(&doc,module_path);} }
                     }
                     break;
                 default:
+                    if (ctrl && k==SDLK_n && doc.data) { ui.input_active=true; ui.input_kind=2; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Song name"); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.28s",doc.name); continue; }
+                    if (ui.page==0 && doc.data && !ctrl) {
+                        if (k==SDLK_s || k==SDLK_t || k==SDLK_g) {
+                            int kind = (k==SDLK_s)?0:(k==SDLK_t)?1:2;
+                            uint8_t before = (kind==0)?doc.init_speed:(kind==1)?doc.init_tempo:doc.global_vol;
+                            int v = (int)before + (shift?-1:1);
+                            if (kind==0) { if(v<1)v=1; if(v>255)v=255; }
+                            else if (kind==1) { if(v<32)v=32; if(v>255)v=255; }
+                            else { if(v<0)v=0; if(v>64)v=64; }
+                            if ((uint8_t)v!=before){
+                                undo_t u={.kind=U_GLOB,.a=kind,.b=0,.c=0,.d=0,.before=before,.after=(uint8_t)v};
+                                undo_push(&ui,u);
+                                if(kind==0) doc.init_speed=(uint8_t)v;
+                                else if(kind==1) doc.init_tempo=(uint8_t)v;
+                                else doc.global_vol=(uint8_t)v;
+                                st3_doc_set_header(&doc); reload_engine(&doc,module_path);
+                            }
+                            continue;
+                        }
+                    }
+                    if (ui.page==2 && doc.data && k==SDLK_RETURN) {
+                        int ins = ui.cur_row+1; if(ins>=1 && ins<=doc.ins_num){ ui.input_active=true; ui.input_kind=3; ui.input_ins=ins; snprintf(ui.input_prompt,sizeof(ui.input_prompt),"Ins %02d name",ins); snprintf(ui.input_buf,sizeof(ui.input_buf),"%.28s", st3_doc_instrument_name(&doc,ins)); }
+                        continue;
+                    }
                     if (ui.page==0 && doc.data && nib>=0 && ui.cur_row < doc.ord_num) {
                         uint8_t *ov = &doc.orders[ui.cur_row];
                         uint8_t before=*ov, after = hex_high ? (uint8_t)((*ov&0x0F)|((nib&0xF)<<4)) : (uint8_t)((*ov&0xF0)|(nib&0xF));
-                        if(before!=after){ *ov=after; doc.dirty=true; reload_engine(&doc,module_path); }
+                        if(before!=after){ undo_t u={.kind=U_ORDER,.a=ui.cur_row,.b=0,.c=0,.d=0,.before=before,.after=after}; undo_push(&ui,u); *ov=after; doc.dirty=true; reload_engine(&doc,module_path); }
                         hex_high=!hex_high;
                         continue;
                     }
@@ -517,13 +613,13 @@ int main(int argc, char **argv) {
                         uint8_t nk = st3_note_key(k, ui.base_oct);
                         if (nk && ui.cur_field==0 && !ctrl) {
                             st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
-                            if (c) { uint8_t before=c->note; if(before!=nk){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,nk); c->note=nk; doc.dirty=true; reload_engine(&doc,module_path);} }
+                            if (c) { uint8_t before=c->note; if(before!=nk){ undo_push_cell(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,nk); c->note=nk; doc.dirty=true; reload_engine(&doc,module_path);} }
                             ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
                             continue;
                         }
                         if (k==SDLK_PERIOD && !ctrl) {
                             st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
-                            if (c) { uint8_t before=c->note; if(before!=0xFF){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,0xFF); c->note=0xFF; doc.dirty=true; reload_engine(&doc,module_path);} }
+                            if (c) { uint8_t before=c->note; if(before!=0xFF){ undo_push_cell(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,0xFF); c->note=0xFF; doc.dirty=true; reload_engine(&doc,module_path);} }
                             ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
                             continue;
                         }
