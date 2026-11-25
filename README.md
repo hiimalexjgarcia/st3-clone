@@ -16,15 +16,18 @@ A planned Scream Tracker 3 clone.
 
 ## Build
 
-Dependencies: SDL2, CMake, a C compiler.
+Dependencies: SDL2, CMake, a C compiler, Python 3/NumPy for tests.
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
+ctest --test-dir build --output-on-failure
 ./build/st3-clone [path/to/module.s3m]
 ./build/st3-clone module.s3m --render-wav out.wav --wav-seconds 30 --wav-rate 44100
 ./build/st3-clone module.s3m --save-s3m out.s3m
 ```
+
+See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for keys and CLI notes.
 
 ## License
 
