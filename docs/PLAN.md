@@ -179,7 +179,7 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 5 — Quality and packaging
 
-- [ ] ASan/UBSan/CI builds.
+- [~] ASan/UBSan build option and CTest smoke/unit tests added; CI workflow pending.
 - [ ] S3M fuzz corpus.
 - [ ] Linux/macOS/Windows packaging.
 - [ ] User docs and attribution.
@@ -197,7 +197,7 @@ S3M bytes are the stable interchange format for st3play.
 
 ## Immediate Next Implementation Steps
 
-1. Add build files and vendored st3play sources with BSD notice.
-2. Build a minimal SDL2 window with ST3-like text shell and page switching.
-3. Wire engine initialization and S3M load path behind adapter; no audio glitches before lock discipline exists.
-4. Add DOSBox reference capture checklist under `reference/`.
+1. Add CI workflow (build + ctest, optional ASan/UBSan).
+2. Build S3M fuzz corpus/harness for doc loader and st3play adapter boundaries.
+3. Improve ST3 keymap/UI parity and AdLib/sample metadata views.
+4. Package Linux/macOS/Windows artifacts with license/attribution docs.
