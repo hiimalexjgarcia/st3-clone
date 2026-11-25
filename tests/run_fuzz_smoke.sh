@@ -5,8 +5,8 @@ TMP="${TMPDIR:-/tmp}/st3-clone-fuzz-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 gcc -I"$ROOT" -I"$ROOT/src" -I"$ROOT/third_party/st3play" -o "$TMP/fuzz_doc" "$ROOT/tests/fuzz_doc.c" "$ROOT/src/engine/st3_doc.c"
-# smoke a few inputs
-for f in /tmp/user/1000/opencode/openmpt-073/test/test.s3m /tmp/user/1000/opencode/st3ref/ARMANI.S3M; do
+# smoke known files/corpus
+for f in "$ROOT"/tests/corpus/*.s3m /tmp/user/1000/opencode/openmpt-073/test/test.s3m /tmp/user/1000/opencode/st3ref/ARMANI.S3M; do
   [ -f "$f" ] && "$TMP/fuzz_doc" "$f"
 done
 # random bytes
