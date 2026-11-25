@@ -1,0 +1,16 @@
+/build/
+/cmake-build*/
+/.cache/
+/.vscode/
+/.idea/
+.DS_Store
+
+# Local reference materials (proprietary/original artifacts)
+reference/scrmt321/
+reference/screenshots/
+reference/*.zip
+reference/*.S3M
+reference/*.s3m
+reference/*.EXE
+reference/*.exe
+build-asan/
