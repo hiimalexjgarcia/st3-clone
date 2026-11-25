@@ -227,18 +227,23 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
     switch (page) {
     case 0: {
         draw_text(r, 2, 5, hi, bg, "Orders                  Global");
-        int start = st->order - 5; if (start < 0) start = 0;
-        for (int i=0;i<16 && start+i < (doc?doc->ord_num:0); i++) {
+        int start = ui->cur_row - 5; if (start < 0) start = 0;
+        int ordn = doc?doc->ord_num:0;
+        for (int i=0;i<16 && start+i < ordn; i++) {
             int o = start+i; uint8_t v = doc->orders[o];
-            char b[32]; snprintf(b,sizeof(b)," %02X: %02X %s", o, v, o==st->order?"<":" ");
-            draw_text(r, 2, 6+i, o==st->order?hi:fg, bg, b);
+            char b[40];
+            const char *mark = (v==255)?"---":(v==254)?"+++":"   ";
+            snprintf(b,sizeof(b)," %02X: %02X %s %s", o, v, mark, o==st->order?"<":" ");
+            SDL_Color cbg = (o==ui->cur_row)?curbg:bg;
+            draw_text(r, 2, 6+i, o==ui->cur_row?hi:(o==st->order?hi:fg), cbg, b);
         }
         if (doc) {
             snprintf(line,sizeof(line),"Song: %.28s", doc->name); draw_text(r, 28,6,fg,bg,line);
             snprintf(line,sizeof(line),"Orders:%3d  Patterns:%3d  Ins:%3d", doc->ord_num, doc->pat_num, doc->ins_num); draw_text(r,28,7,fg,bg,line);
             snprintf(line,sizeof(line),"Init Speed:%2d Tempo:%3d GVol:%02X", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,28,8,fg,bg,line);
+            snprintf(line,sizeof(line),"Edit order %02X (hex, +/- , Del=255)", ui->cur_row); draw_text(r,28,10,dim,bg,line);
         }
-        draw_text(r,2,22,dim,bg,"Left/Right order  Home restart  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo");
+        draw_text(r,2,22,dim,bg,"Up/Dn select  Hex edit order  +/-  Ctrl+S save  Left/Right play order");
         break;
     }
     case 1: {
@@ -328,11 +333,21 @@ static void edit_cell(st3_doc_t *doc, ui_t *ui, int nibble, bool high){
     *f=after; doc->dirty=true;
 }
 
-static void reload_engine(st3_doc_t *doc, const char *path){
+static void reload_engine_preserve(st3_doc_t *doc, bool preserve_pos){
     if(!doc) return;
+    st3_engine_state_t st; st3_engine_get_state(&st);
+    int ord = st.order, row = st.row; bool playing = st.playing;
     if(st3_doc_write_back(doc)!=0) return;
     st3_engine_load_s3m_mem(doc->data, doc->len);
+    if (preserve_pos && doc->pat_num>0) {
+        st3_engine_goto(ord, row);
+        if (playing) st3_engine_play(ord);
+    }
+}
+
+static void reload_engine(st3_doc_t *doc, const char *path){
     (void)path;
+    reload_engine_preserve(doc, true);
 }
 
 int main(int argc, char **argv) {
@@ -406,8 +421,12 @@ int main(int argc, char **argv) {
                 if (ctrl && k==SDLK_q) { running=false; continue; }
                 if (ctrl && k==SDLK_s) {
                     if (doc.data) {
+                        st3_engine_state_t st; st3_engine_get_state(&st);
+                        int ord=st.order,row=st.row; bool playing=st.playing;
                         if (st3_doc_write_back(&doc)==0 && st3_doc_save_file(&doc, doc.path)==0) {
                             st3_engine_load_s3m_mem(doc.data, doc.len);
+                            st3_engine_goto(ord,row);
+                            if (playing) st3_engine_play(ord);
                         }
                     }
                     continue;
@@ -435,7 +454,12 @@ int main(int argc, char **argv) {
                     else { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_goto(t.order+1,0); }
                     break;
                 case SDLK_UP: if(ui.cur_row>0) ui.cur_row--; hex_high=true; break;
-                case SDLK_DOWN: if(ui.cur_row<63) ui.cur_row++; hex_high=true; break;
+                case SDLK_DOWN: {
+                    int maxr = (ui.page==1)?63:(ui.page==0 && doc.data? (doc.ord_num?doc.ord_num-1:0) :63);
+                    if (ui.cur_row < maxr) ui.cur_row++;
+                    hex_high = true;
+                    break;
+                }
                 case SDLK_PAGEUP: ui.cur_row = ui.cur_row>=16?ui.cur_row-16:0; hex_high=true; break;
                 case SDLK_PAGEDOWN: ui.cur_row = ui.cur_row+16<64?ui.cur_row+16:63; hex_high=true; break;
                 case SDLK_HOME: if(ui.page==1) ui.cur_row=0; else st3_engine_goto(0,0); hex_high=true; break;
@@ -445,7 +469,22 @@ int main(int argc, char **argv) {
                 case SDLK_F12: if(ui.base_oct<7) ui.base_oct++; break;
                 case SDLK_PLUS: case SDLK_KP_PLUS: if(ui.edit_step<16) ui.edit_step++; break;
                 case SDLK_MINUS: case SDLK_KP_MINUS: if(ui.edit_step>0) ui.edit_step--; break;
+                case SDLK_DELETE:
+                    if (ui.page==0 && doc.data && ui.cur_row < doc.ord_num) {
+                        doc.orders[ui.cur_row]=255; doc.dirty=true; reload_engine(&doc,module_path);
+                    } else if (ui.page==1 && doc.data) {
+                        st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
+                        if(c){ uint8_t *f=cell_field(c,ui.cur_field); uint8_t b=*f; if(b){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,ui.cur_field,b,0); *f=0; doc.dirty=true; reload_engine(&doc,module_path);} }
+                    }
+                    break;
                 default:
+                    if (ui.page==0 && doc.data && nib>=0 && ui.cur_row < doc.ord_num) {
+                        uint8_t *ov = &doc.orders[ui.cur_row];
+                        uint8_t before=*ov, after = hex_high ? (uint8_t)((*ov&0x0F)|((nib&0xF)<<4)) : (uint8_t)((*ov&0xF0)|(nib&0xF));
+                        if(before!=after){ *ov=after; doc.dirty=true; reload_engine(&doc,module_path); }
+                        hex_high=!hex_high;
+                        continue;
+                    }
                     if (ui.page==1 && doc.data) {
                         uint8_t nk = st3_note_key(k, ui.base_oct);
                         if (nk && ui.cur_field==0 && !ctrl) {
@@ -454,7 +493,7 @@ int main(int argc, char **argv) {
                             ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
                             continue;
                         }
-                        if (k==SDLK_PERIOD && !ctrl) { /* note cut */
+                        if (k==SDLK_PERIOD && !ctrl) {
                             st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
                             if (c) { uint8_t before=c->note; if(before!=0xFF){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,0xFF); c->note=0xFF; doc.dirty=true; reload_engine(&doc,module_path);} }
                             ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
