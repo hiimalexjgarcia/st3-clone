@@ -15,3 +15,9 @@ jobs:
         run: cmake --build build -j
       - name: test
         run: ctest --test-dir build --output-on-failure
+      - name: configure asan
+        run: cmake -S . -B build-asan -DST3_SANITIZE=ON
+      - name: build asan
+        run: cmake --build build-asan -j
+      - name: test asan (unit/fuzz only)
+        run: ctest --test-dir build-asan -R "doc_unit|fuzz_doc_smoke" --output-on-failure
