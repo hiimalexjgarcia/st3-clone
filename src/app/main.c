@@ -271,7 +271,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
                 for(int k=0;k<12 && cx+k<COLS;k++) draw_char(r,cx+k,7+i,(unsigned char)ct[k], fg, cbg);
             }
         }
-        draw_text(r,2,22,dim,bg,"Tab next ch  PgUp/Dn row+-16  Ctrl+Z/Y undo/redo  Ctrl+S save+reload");
+        draw_text(r,2,22,dim,bg,"Tab ch  PgUp/Dn  F11/F12 oct  +/- step  . cut  Ctrl+Z/Y Ctrl+S");
         break;
     }
     case 2: {
