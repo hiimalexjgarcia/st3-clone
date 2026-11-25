@@ -8,23 +8,22 @@ A planned Scream Tracker 3 clone.
 
 ## Status
 
-Phase 1 scaffold implemented:
-
 - Planning document: [docs/PLAN.md](docs/PLAN.md)
-- Vendored st3play core sources + engine adapter skeleton
-- Minimal SDL2/SDL_ttf shell with F1-F5/F9/F10 placeholder pages
-- CMake build
-
-Audio playback, editing, and full ST3 page behavior are planned next.
+- Vendored st3play core + engine adapter + SDL audio playback
+- WAV render with fixed-window/loop-aware behavior; parity checked against st3play reference
+- SDL2 text-grid shell with F1/F2/F3 pages, seek/play keys, basic pattern/order editing, undo/redo, S3M save/reload
+- Smoke tests: `bash tests/smoke_render.sh`
 
 ## Build
 
-Dependencies: SDL2, SDL2_ttf, CMake, a C compiler.
+Dependencies: SDL2, CMake, a C compiler.
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
 ./build/st3-clone [path/to/module.s3m]
+./build/st3-clone module.s3m --render-wav out.wav --wav-seconds 30 --wav-rate 44100
+./build/st3-clone module.s3m --save-s3m out.s3m
 ```
 
 ## License
