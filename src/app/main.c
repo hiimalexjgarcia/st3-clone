@@ -396,7 +396,7 @@ int main(int argc, char **argv) {
                 case SDLK_F3: ui.page = 2; break;
                 case SDLK_F4: ui.page = 3; break;
                 case SDLK_F5: ui.page = 4; break;
-                case SDLK_F6: st3_engine_play(0); break;
+                case SDLK_F6: { st3_engine_state_t t; st3_engine_get_state(&t); st3_engine_play(t.playing?t.order:0); } break;
                 case SDLK_F7: st3_engine_toggle_pause(); break;
                 case SDLK_F8: st3_engine_stop(); break;
                 case SDLK_F9: ui.page = 5; break;
@@ -419,12 +419,15 @@ int main(int argc, char **argv) {
                 case SDLK_TAB: ui.cur_ch = (ui.cur_ch + (shift?-1:1) + 32) % 32; hex_high=true; break;
                 default:
                     if (ui.page==1 && nib>=0 && doc.data) {
-                        /* simple hex edit for ins/vol/cmd/info; note field uses nibble as octave/sem not handled fully */
-                        if (ui.cur_field>=1) {
+                        if (ui.cur_field==0) {
+                            /* note field: hex entry sets raw note value; simple but usable */
                             edit_cell(&doc,&ui,nib,hex_high);
                             hex_high = !hex_high;
-                            if (hex_high) { /* moved to next field after low nibble? keep on same */ }
-                            reload_engine(&doc,module_path);
+                            if (hex_high) reload_engine(&doc,module_path);
+                        } else {
+                            edit_cell(&doc,&ui,nib,hex_high);
+                            hex_high = !hex_high;
+                            if (hex_high) reload_engine(&doc,module_path);
                         }
                     }
                     break;
@@ -433,7 +436,7 @@ int main(int argc, char **argv) {
         }
         st3_engine_state_t st;
         st3_engine_get_state(&st);
-        if (st.playing) { ui.cur_row = st.row; ui.cur_pat = st.pattern; }
+        if (st.playing) { ui.cur_row = st.row; ui.cur_pat = st.pattern; if (ui.cur_pat < 0) ui.cur_pat = 0; if (ui.cur_row < 0) ui.cur_row = 0; if (ui.cur_row > 63) ui.cur_row = 63; }
         draw_page(ren, ui.page, &st, &doc, &ui, module_path);
         SDL_RenderPresent(ren);
         SDL_Delay(16);
