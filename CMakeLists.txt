@@ -42,7 +42,15 @@ target_include_directories(st3-clone PRIVATE
     ${SDL2_INCLUDE_DIRS}
 )
 
+option(ST3_SANITIZE "Enable ASan+UBSan" OFF)
+
 target_compile_options(st3-clone PRIVATE -Wall -Wextra -Wpedantic)
+if(ST3_SANITIZE)
+  target_compile_options(st3-clone PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(st3-clone PRIVATE -fsanitize=address,undefined)
+  target_compile_options(st3play PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(st3play PRIVATE -fsanitize=address,undefined)
+endif()
 
 target_link_directories(st3-clone PRIVATE ${SDL2_LIBRARY_DIRS})
 
@@ -51,3 +59,7 @@ target_link_libraries(st3-clone PRIVATE
     ${SDL2_LIBRARIES}
     m
 )
+
+enable_testing()
+add_test(NAME smoke_render COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_render.sh)
+add_test(NAME doc_unit COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_unit.sh)
