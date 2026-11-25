@@ -315,6 +315,40 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         draw_text(r,2,22,dim,bg,"Up/Dn select  Enter rename  Ctrl+S save");
         break;
     }
+    case 3:
+        draw_text(r,2,5,hi,bg,"Instrument Library");
+        draw_text(r,2,7,dim,bg,"Not implemented yet. Use F3 instrument list for S3M instruments.");
+        break;
+    case 4: {
+        draw_text(r,2,5,hi,bg,"Info / Song");
+        if (doc) {
+            snprintf(line,sizeof(line),"Name: %.28s", doc->name); draw_text(r,2,7,fg,bg,line);
+            snprintf(line,sizeof(line),"File: %.64s", loaded_path?loaded_path:"(none)"); draw_text(r,2,8,fg,bg,line);
+            snprintf(line,sizeof(line),"Orders: %d   Patterns: %d   Instruments: %d", doc->ord_num, doc->pat_num, doc->ins_num); draw_text(r,2,9,fg,bg,line);
+            snprintf(line,sizeof(line),"Init Speed: %d   Init Tempo: %d   Global Vol: %02X", doc->init_speed, doc->init_tempo, doc->global_vol); draw_text(r,2,10,fg,bg,line);
+            draw_text(r,2,12,dim,bg,"S3M reference behavior: ST3.DOC/TECH.DOC; ARMANI.S3M loops infinitely.");
+        } else {
+            draw_text(r,2,7,dim,bg,"No module loaded.");
+        }
+        break;
+    }
+    case 5: {
+        draw_text(r,2,5,hi,bg,"Status / Setup");
+        snprintf(line,sizeof(line),"Audio: %s", st3_engine_last_error()); draw_text(r,2,7,fg,bg,line);
+        snprintf(line,sizeof(line),"Mix rate: %d  Buffer: %d  PCM:%d  OPL:%d", st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices); draw_text(r,2,8,fg,bg,line);
+        draw_text(r,2,10,dim,bg,"Device selection/palette/font options: planned (Phase 4/5).");
+        draw_text(r,2,11,dim,bg,"Ctrl+S save  Ctrl+Shift+S saveas  Ctrl+Q quit");
+        break;
+    }
+    case 6:
+        draw_text(r,2,5,hi,bg,"Quick Help");
+        draw_text(r,2,7,fg,bg,"F1 Orders/Globals  F2 Pattern  F3 Instruments  F5 Info  F9 Status  F10 Help");
+        draw_text(r,2,8,fg,bg,"F6 Play  F7/Space Pause  F8 Stop  Left/Right order  Home restart");
+        draw_text(r,2,9,fg,bg,"Pattern: qwerty note, . cut, hex ins/vol/cmd/info, Tab ch, F11/F12 oct, +/- step");
+        draw_text(r,2,10,fg,bg,"Edit: Ctrl+Z undo  Ctrl+Y/Ctrl+Shift+Z redo  Ctrl+S save  Ctrl+Shift+S saveas");
+        draw_text(r,2,11,fg,bg,"F1: Ins/Del order, S/s speed, T/t tempo, G/g gvol, Ctrl+N song name");
+        draw_text(r,2,12,fg,bg,"F3: Enter rename instrument");
+        break;
     default:
         draw_text(r,2,7,dim,bg,"Page not yet implemented."); break;
     }
