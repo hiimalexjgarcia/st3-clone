@@ -180,8 +180,8 @@ S3M bytes are the stable interchange format for st3play.
 ### Phase 5 — Quality and packaging
 
 - [x] ASan/UBSan build option, CI workflow, CTest smoke/unit/fuzz-smoke tests added.
-- [~] S3M fuzz smoke harness added; seeded corpus/long-running fuzzer pending.
-- [ ] Linux/macOS/Windows packaging.
+- [x] Seed S3M corpus and fuzz-smoke harness added (long-running fuzzer still optional).
+- [~] Linux packaging script/release workflow added; macOS/Windows packaging pending.
 - [x] README/plan/notices updated; user guide added (`docs/USER_GUIDE.md`).
 
 ## Risks
@@ -197,7 +197,7 @@ S3M bytes are the stable interchange format for st3play.
 
 ## Immediate Next Implementation Steps
 
-1. Add CI workflow (build + ctest, optional ASan/UBSan).
-2. Build S3M fuzz corpus/harness for doc loader and st3play adapter boundaries.
-3. Improve ST3 keymap/UI parity and AdLib/sample metadata views.
-4. Package Linux/macOS/Windows artifacts with license/attribution docs.
+1. Add macOS/Windows packaging/CI artifacts.
+2. Expand seeded corpus with real, redistributable S3M fixtures and long-running fuzzing.
+3. Improve ST3.DOC keymap/layout parity and full AdLib/sample editor.
+4. Add persistent setup (palette/font/device) and safer live-apply lock discipline.
