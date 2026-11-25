@@ -63,3 +63,4 @@ target_link_libraries(st3-clone PRIVATE
 enable_testing()
 add_test(NAME smoke_render COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_render.sh)
 add_test(NAME doc_unit COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_unit.sh)
+add_test(NAME fuzz_doc_smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fuzz_smoke.sh)
