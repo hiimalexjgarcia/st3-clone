@@ -334,10 +334,17 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
     }
     case 5: {
         draw_text(r,2,5,hi,bg,"Status / Setup");
-        snprintf(line,sizeof(line),"Audio: %s", st3_engine_last_error()); draw_text(r,2,7,fg,bg,line);
+        snprintf(line,sizeof(line),"Audio: %s  Device: %s", st3_engine_last_error(), st3_audio_device_name()); draw_text(r,2,7,fg,bg,line);
         snprintf(line,sizeof(line),"Mix rate: %d  Buffer: %d  PCM:%d  OPL:%d", st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices); draw_text(r,2,8,fg,bg,line);
-        draw_text(r,2,10,dim,bg,"Device selection/palette/font options: planned (Phase 4/5).");
-        draw_text(r,2,11,dim,bg,"Ctrl+S save  Ctrl+Shift+S saveas  Ctrl+Q quit");
+        draw_text(r,2,10,hi,bg,"Audio devices (set ST3_AUDIO_DEVICE=name before launch):");
+        int ndev = st3_audio_num_devices();
+        for (int i=0;i<ndev && i<8;i++) {
+            const char *dn = st3_audio_device_name_at(i);
+            snprintf(line,sizeof(line)," %d. %.70s", i+1, dn?dn:"?");
+            draw_text(r,2,11+i,fg,bg,line);
+        }
+        if (ndev<=0) draw_text(r,2,11,dim,bg," (none reported / dummy driver)");
+        draw_text(r,2,20,dim,bg,"Palette/font options: planned.");
         break;
     }
     case 6:

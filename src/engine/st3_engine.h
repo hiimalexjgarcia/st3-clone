@@ -40,5 +40,8 @@ void st3_engine_unlock(void);
 const char *st3_engine_last_error(void);
 int st3_audio_rate(void);
 int st3_audio_frames(void);
+const char *st3_audio_device_name(void);
+int st3_audio_num_devices(void);
+const char *st3_audio_device_name_at(int i);
 
 #endif
