@@ -173,7 +173,7 @@ S3M bytes are the stable interchange format for st3play.
 ### Phase 4 — ST3 UI coverage
 
 - [x] F1-F5/F9/F10 pages present and functional at MVP/practical ST3-clone level (F1 orders/globals, F2 pattern, F3 instruments+details, F4 library stub, F5 info, F9 status, Shift+F9 setup, F10 help).
-- [~] Global keys largely implemented per ST3.DOC 3.6 (F1-F10, Shift+F5/F6/F7/F9, Space/Esc/F8, Ctrl+R/P/N? N pending, Ctrl+W/S/Q/Z/Y, mark set/clear); full menu/dialog parity pending.
+- [~] Global keys largely implemented per ST3.DOC 3.6 (F1-F10, Shift+F5/F6/F7/F9, Space/F8, Esc main menu, Ctrl+R/P/N/W/S/Q/Z/Y, Ctrl+Shift+N song name, mark set/clear); full menu/file-dialog parity pending.
 - [~] Setup screen split from status and includes audio device enumeration/selection; palette/font/persistent config deferred.
 - [~] Instrument details shown on F3 (sample len/loop/c2/vol/flags; AdLib type/vol/c2); full AdLib/sample editor deferred.
 
@@ -197,7 +197,7 @@ S3M bytes are the stable interchange format for st3play.
 
 ## Immediate Next Implementation Steps
 
-1. Add macOS/Windows packaging/CI artifacts.
-2. Expand seeded corpus with real, redistributable S3M fixtures and long-running fuzzing.
-3. Improve ST3.DOC keymap/layout parity and full AdLib/sample editor.
-4. Add persistent setup (palette/font/device) and safer live-apply lock discipline.
+1. Capture DOSBox ST3.21 screenshots/behavior notes for F1-F5/F9/F10/Esc menu (gitignored reference/screenshots).
+2. Implement true ST3 F6 pattern-only play and full Esc file/menu dialogs.
+3. Add macOS/Windows packaging/CI artifacts and expand seeded fuzz corpus.
+4. Add persistent setup (palette/font/device), full AdLib/sample editor, and safer live-apply lock discipline.
