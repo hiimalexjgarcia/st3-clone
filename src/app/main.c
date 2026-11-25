@@ -219,10 +219,14 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
 int main(int argc, char **argv) {
     const char *module_path = NULL;
     const char *wav_out = NULL;
+    int wav_seconds = 30;
+    int wav_rate = 44100;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--render-wav") == 0 && i + 1 < argc) { wav_out = argv[++i]; continue; }
+        if (strcmp(argv[i], "--wav-seconds") == 0 && i + 1 < argc) { wav_seconds = atoi(argv[++i]); continue; }
+        if (strcmp(argv[i], "--wav-rate") == 0 && i + 1 < argc) { wav_rate = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N]\n");
+            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N] [--wav-rate Hz]\n");
             return 0;
         }
         if (!module_path) module_path = argv[i];
@@ -232,10 +236,10 @@ int main(int argc, char **argv) {
         extern bool renderToWavFlag;
         renderToWavFlag = true;
         if (SDL_Init(0) != 0) { fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError()); return 1; }
-        if (st3_engine_init(44100, 1024, 0) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); SDL_Quit(); return 1; }
+        if (st3_engine_init(wav_rate, 1024, 0) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); SDL_Quit(); return 1; }
         if (st3_engine_load_s3m_file(module_path) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
         st3_engine_play(0);
-        if (st3_engine_render_wav(wav_out, 44100, 30) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
+        if (st3_engine_render_wav(wav_out, wav_rate, wav_seconds) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
         st3_engine_shutdown();
         SDL_Quit();
         printf("rendered: %s\n", wav_out);

@@ -144,11 +144,12 @@ static void wav_write_end(FILE *f, uint32_t data_bytes) {
 int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
     if (!g_initialized || !g_module_loaded) { set_error("engine not ready"); return -1; }
     if (!out_path) { set_error("null out path"); return -1; }
-    if (rate <= 0) rate = 44100;
+    int out_rate = (int)audio.outputFreq;
+    if (out_rate <= 0) out_rate = rate > 0 ? rate : 44100;
     if (max_seconds <= 0) max_seconds = 30;
     FILE *f = fopen(out_path, "wb");
     if (!f) { set_error("cannot open wav out"); return -1; }
-    wav_write_header(f, (uint32_t)rate);
+    wav_write_header(f, (uint32_t)out_rate);
 
     const int frames_per_buf = 1024;
     int16_t *buf = (int16_t *)malloc((size_t)frames_per_buf * 2 * sizeof(int16_t));
@@ -162,7 +163,7 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
     }
 
     uint64_t total_frames = 0;
-    uint64_t max_frames = (uint64_t)rate * (uint64_t)max_seconds;
+    uint64_t max_frames = (uint64_t)out_rate * (uint64_t)max_seconds;
     int last_ord = song.np_ord;
     bool looped = false;
     while (total_frames < max_frames && WAVRender_Flag) {
@@ -174,7 +175,7 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
         total_frames += (uint64_t)n;
         /* detect loop/restart: order wrapped to 0 after advancing */
         int ord = song.np_ord;
-        if (ord < last_ord && total_frames > (uint64_t)rate) { looped = true; break; }
+        if (ord < last_ord && total_frames > (uint64_t)out_rate) { looped = true; break; }
         last_ord = ord;
         if (!audio.playing) break;
     }
