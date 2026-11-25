@@ -155,6 +155,8 @@ typedef struct {
     int page;
     int cur_pat, cur_row, cur_ch, cur_field; /* field 0=note 1=ins 2=vol 3=cmd 4=info */
     int top_row;
+    int base_oct;
+    int edit_step;
     undo_t undo[UNDO_MAX];
     int undo_len, undo_pos;
 } ui_t;
@@ -242,7 +244,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
     case 1: {
         int pat = ui->cur_pat;
         if (doc && pat >= doc->pat_num) pat = doc->pat_num?doc->pat_num-1:0;
-        snprintf(line,sizeof(line),"Pattern %02X  Row %02X  Ch %02X  (arrows move, hex edit, Ctrl+S save)", pat, ui->cur_row, ui->cur_ch);
+        snprintf(line,sizeof(line),"Pat %02X Row %02X Ch %02X Field:%d Oct:%d Step:%d  (qwerty note, hex ins/vol/cmd)", pat, ui->cur_row, ui->cur_ch, ui->cur_field, ui->base_oct, ui->edit_step);
         draw_text(r,1,5,hi,bg,line);
         draw_text(r,1,6,dim,bg,"Row  Ch00         Ch01         Ch02         Ch03");
         if (ui->cur_row < ui->top_row) ui->top_row = ui->cur_row;
@@ -290,6 +292,28 @@ static int hex_nibble(SDL_Keycode k, SDL_Keymod mod){
     if(k>=SDLK_0&&k<=SDLK_9) return k-SDLK_0;
     if(k>=SDLK_a&&k<=SDLK_f) return 10+k-SDLK_a;
     return -1;
+}
+
+/* Basic ST3-like qwerty note entry: returns S3M note byte (hi=oct, lo=sem+1), 0=no */
+static uint8_t st3_note_key(SDL_Keycode k, int base_oct){
+    int sem = -1;
+    switch(k){
+        case SDLK_z: sem=0; break; case SDLK_s: sem=1; break; case SDLK_x: sem=2; break; case SDLK_d: sem=3; break;
+        case SDLK_c: sem=4; break; case SDLK_v: sem=5; break; case SDLK_g: sem=6; break; case SDLK_b: sem=7; break;
+        case SDLK_h: sem=8; break; case SDLK_n: sem=9; break; case SDLK_j: sem=10; break; case SDLK_m: sem=11; break;
+        case SDLK_q: sem=12; break; case SDLK_2: sem=13; break; case SDLK_w: sem=14; break; case SDLK_3: sem=15; break;
+        case SDLK_e: sem=16; break; case SDLK_r: sem=17; break; case SDLK_5: sem=18; break; case SDLK_t: sem=19; break;
+        case SDLK_6: sem=20; break; case SDLK_y: sem=21; break; case SDLK_7: sem=22; break; case SDLK_u: sem=23; break;
+        case SDLK_i: sem=24; break; case SDLK_9: sem=25; break; case SDLK_o: sem=26; break; case SDLK_0: sem=27; break;
+        case SDLK_p: sem=28; break;
+        default: return 0;
+    }
+    int n = base_oct*12 + sem;
+    int oct = n/12;
+    int s = n%12 + 1;
+    if (oct < 0) oct = 0;
+    if (oct > 7) oct = 7;
+    return (uint8_t)((oct<<4) | s);
 }
 
 static void edit_cell(st3_doc_t *doc, ui_t *ui, int nibble, bool high){
@@ -357,7 +381,7 @@ int main(int argc, char **argv) {
 
     st3_doc_t doc = {0};
     ui_t ui; memset(&ui,0,sizeof(ui));
-    ui.cur_pat = 0; ui.cur_row = 0; ui.cur_ch = 0; ui.cur_field = 1; /* default ins */
+    ui.cur_pat = 0; ui.cur_row = 0; ui.cur_ch = 0; ui.cur_field = 0; ui.base_oct=4; ui.edit_step=1;
     if (st3_engine_init(44100, 1024, 0) != 0)
         fprintf(stderr, "st3_engine_init warning: %s\n", st3_engine_last_error());
     if (module_path) {
@@ -417,14 +441,26 @@ int main(int argc, char **argv) {
                 case SDLK_HOME: if(ui.page==1) ui.cur_row=0; else st3_engine_goto(0,0); hex_high=true; break;
                 case SDLK_END: if(ui.page==1) ui.cur_row=63; hex_high=true; break;
                 case SDLK_TAB: ui.cur_ch = (ui.cur_ch + (shift?-1:1) + 32) % 32; hex_high=true; break;
+                case SDLK_F11: if(ui.base_oct>0) ui.base_oct--; break;
+                case SDLK_F12: if(ui.base_oct<7) ui.base_oct++; break;
+                case SDLK_PLUS: case SDLK_KP_PLUS: if(ui.edit_step<16) ui.edit_step++; break;
+                case SDLK_MINUS: case SDLK_KP_MINUS: if(ui.edit_step>0) ui.edit_step--; break;
                 default:
-                    if (ui.page==1 && nib>=0 && doc.data) {
-                        if (ui.cur_field==0) {
-                            /* note field: hex entry sets raw note value; simple but usable */
-                            edit_cell(&doc,&ui,nib,hex_high);
-                            hex_high = !hex_high;
-                            if (hex_high) reload_engine(&doc,module_path);
-                        } else {
+                    if (ui.page==1 && doc.data) {
+                        uint8_t nk = st3_note_key(k, ui.base_oct);
+                        if (nk && ui.cur_field==0 && !ctrl) {
+                            st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
+                            if (c) { uint8_t before=c->note; if(before!=nk){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,nk); c->note=nk; doc.dirty=true; reload_engine(&doc,module_path);} }
+                            ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
+                            continue;
+                        }
+                        if (k==SDLK_PERIOD && !ctrl) { /* note cut */
+                            st3_cell_t *c = st3_doc_cell(&doc, ui.cur_pat, ui.cur_row, ui.cur_ch);
+                            if (c) { uint8_t before=c->note; if(before!=0xFF){ undo_push(&ui,ui.cur_pat,ui.cur_row,ui.cur_ch,0,before,0xFF); c->note=0xFF; doc.dirty=true; reload_engine(&doc,module_path);} }
+                            ui.cur_row = (ui.cur_row + ui.edit_step) % 64;
+                            continue;
+                        }
+                        if (nib>=0) {
                             edit_cell(&doc,&ui,nib,hex_high);
                             hex_high = !hex_high;
                             if (hex_high) reload_engine(&doc,module_path);
