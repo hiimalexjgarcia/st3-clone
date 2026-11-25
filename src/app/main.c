@@ -359,7 +359,7 @@ static void draw_page(SDL_Renderer *r, int page, const st3_engine_state_t *st, c
         for(int x=0;x<COLS;x++) draw_char(r,x,ROWS-2,' ',hi,barbg);
         draw_text(r,0,ROWS-2,hi,barbg,p);
     } else {
-        draw_text(r, 0, ROWS - 2, dim, bg, "F1-F3 F6 play F7 pause F8 stop Ctrl+S save Ctrl+Shift+S saveas Ctrl+Q quit");
+        draw_text(r, 0, ROWS - 2, dim, bg, "F1-5,F9-10 pages  F6 play F7 pause F8 stop Esc stop  Ctrl+S save Ctrl+Q quit");
     }
 }
 
@@ -502,6 +502,7 @@ int main(int argc, char **argv) {
                 SDL_Keycode k = e.key.keysym.sym;
                 int nib = hex_nibble(k, mod);
                 if (ctrl && k==SDLK_q) { running=false; continue; }
+                if (k==SDLK_ESCAPE && !ui.input_active) { st3_engine_stop(); continue; }
                 if (ui.input_active) {
                     if (k==SDLK_ESCAPE) { ui.input_active=false; ui.input_buf[0]=0; continue; }
                     if (k==SDLK_RETURN || k==SDLK_KP_ENTER) {
