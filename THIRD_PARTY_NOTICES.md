@@ -37,12 +37,12 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## Schism Tracker (planned/reference integration)
+## Schism Tracker (UX/architecture reference only)
 
 - Upstream: https://github.com/schismtracker/schismtracker
 - Reference commit: `5c96862b2796f7ec950404412fa384a19f27859b`
 - License: GPL-2.0-or-later
-- Used for: GUI/backend architecture reference; future phases may vendor/adapt specific source files. Any copied/adapted Schism source files must retain their copyright and GPL license headers and be documented in a provenance manifest.
+- Used for: tracker GUI/backend design reference only. No Schism Tracker source files are currently vendored or forked; `src/app/` uses a standalone custom SDL2 text-grid UI. If any Schism source files are ever copied or adapted later, retain their copyright and GPL license headers and document them here.
 
 ## Scream Tracker 3.21 reference materials
 

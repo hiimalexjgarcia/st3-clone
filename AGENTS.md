@@ -23,7 +23,7 @@ Useful commands:
 bash tests/smoke_render.sh                  # render/save smoke; uses ST3_TEST_S3M/ST3_TEST_ARMANI if set
 cmake -S . -B build-asan -DST3_SANITIZE=ON  # ASan+UBSan build
 cmake --build build-asan -j
-ctest --test-dir build-asan -R "doc_unit|fuzz_doc_smoke" --output-on-failure
+ctest --test-dir build-asan -R "doc_unit|ui_unit|fuzz_doc_smoke" --output-on-failure
 ./build/st3-clone [module.s3m]
 ./build/st3-clone module.s3m --render-wav out.wav --wav-seconds 30 --wav-rate 44100
 ./build/st3-clone module.s3m --save-s3m out.s3m
@@ -35,17 +35,22 @@ Dependencies: SDL2, CMake, C compiler; Python 3 + NumPy for smoke/render tests.
 
 - [docs/PLAN.md](docs/PLAN.md) - roadmap, phase status, risks, next steps. Update when completing meaningful work.
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) - user-facing keys and CLI.
-- [src/app/main.c](src/app/main.c) - SDL2 text-grid UI, input handling, page rendering.
+- [src/app/main.c](src/app/main.c) - CLI parsing, SDL lifecycle, main event/render loop.
+- [src/app/ui_grid.c](src/app/ui_grid.c) / [src/app/ui_grid.h](src/app/ui_grid.h) - 80x25 SDL2 text-grid renderer and built-in 5x7 font.
+- [src/app/ui_state.c](src/app/ui_state.c) / [src/app/ui_state.h](src/app/ui_state.h) - UI state, cursors, undo/redo, cell formatting, key helpers (SDL-runtime-free).
+- [src/app/ui_render.c](src/app/ui_render.c) / [src/app/ui_render.h](src/app/ui_render.h) - page rendering (`F1`-`F5`, `F9`, `Shift+F9`, `F10`), footer, and `Esc` menu.
+- [src/app/ui_input.c](src/app/ui_input.c) / [src/app/ui_input.h](src/app/ui_input.h) - `SDL_TEXTINPUT` prompts, key dispatch, edit/reload/save wiring.
 - [src/engine/st3_engine.c](src/engine/st3_engine.c) / [src/engine/st3_engine.h](src/engine/st3_engine.h) - st3play adapter, playback state, lock/render/WAV.
 - [src/engine/st3_audio_sdl.c](src/engine/st3_audio_sdl.c) - SDL audio device/callback; honors `ST3_AUDIO_DEVICE`.
-- [src/engine/st3_doc.c](src/engine/st3_doc.c) / [src/engine/st3_doc.h](src/engine/st3_doc.h) - S3M parse/decode/encode/write-back/save.
-- [tests/](tests/) - `smoke_render.sh`, `test_doc.c`, `fuzz_doc.c`, `run_fuzz_smoke.sh`, `tests/corpus/`.
+- [src/engine/st3_mixer_hooks.h](src/engine/st3_mixer_hooks.h) - mixer-hook declarations force-included for `st3play`.
+- [src/engine/st3_doc.c](src/engine/st3_doc.c) / [src/engine/st3_doc.h](src/engine/st3_doc.h) - S3M parse/decode/encode/write-back/save/in-memory load.
+- [tests/](tests/) - `smoke_render.sh`, `test_doc.c`, `test_doc_roundtrip.c`, `test_ui.c`, `test_engine.c`, `fuzz_doc.c`, `run_fuzz_smoke.sh`, `tests/corpus/`.
 - [scripts/capture_st3_dosbox.sh](scripts/capture_st3_dosbox.sh) + [scripts/xsend.py](scripts/xsend.py) - draft DOSBox-X/Xvfb ST3 reference capture automation; writes gitignored captures to `reference/screenshots/`.
 - [reference/README.md](reference/README.md) - reference-only materials checklist.
 
 ## Constraints and gotchas
 
-- **st3play is global-stateful/not reentrant**. Preserve engine/audio lock discipline. Avoid widening global-state assumptions; symbol/global isolation is still required before deeper Schism integration.
+- **st3play is global-stateful/not reentrant**. Preserve engine/audio lock discipline and keep all access inside `src/engine/st3_engine.c` and `src/engine/st3_audio_sdl.c`. Avoid widening global-state assumptions.
 - **`ARMANI.S3M` loops infinitely**. Never use unbounded WAV render for it; use fixed-window/capped comparisons.
 - **Edits currently apply via write-back + engine reload**. Preserve playback order/row/playing state where practical. Safer live-apply lock discipline is future work.
 - **Reference captures are drafts unless verified**. DOSBox automation can produce duplicate/wrong state captures; sanity-check before using as parity truth.

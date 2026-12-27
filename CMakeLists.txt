@@ -45,6 +45,10 @@ target_compile_options(st3_doc PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(st3-clone
     src/app/main.c
+    src/app/ui_grid.c
+    src/app/ui_state.c
+    src/app/ui_render.c
+    src/app/ui_input.c
     src/engine/st3_engine.c
     src/engine/st3_audio_sdl.c
 )
@@ -66,6 +70,17 @@ target_compile_options(test_doc_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(fuzz_doc tests/fuzz_doc.c)
 target_link_libraries(fuzz_doc PRIVATE st3_doc)
 target_compile_options(fuzz_doc PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(test_ui
+    tests/test_ui.c
+    src/app/ui_state.c
+)
+target_include_directories(test_ui PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${SDL2_INCLUDE_DIRS}
+)
+target_link_libraries(test_ui PRIVATE st3_doc)
+target_compile_options(test_ui PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(test_engine
     tests/test_engine.c
@@ -90,7 +105,7 @@ option(ST3_SANITIZE "Enable ASan+UBSan" OFF)
 
 target_compile_options(st3-clone PRIVATE -Wall -Wextra -Wpedantic)
 if(ST3_SANITIZE)
-  foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_engine)
+  foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_ui test_engine)
     target_compile_options(${_tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${_tgt} PRIVATE -fsanitize=address,undefined)
   endforeach()
@@ -118,3 +133,5 @@ add_test(NAME fuzz_doc_smoke
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fuzz_smoke.sh $<TARGET_FILE:fuzz_doc>)
 add_test(NAME engine_unit
     COMMAND $<TARGET_FILE:test_engine> ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/note.s3m)
+add_test(NAME ui_unit
+    COMMAND $<TARGET_FILE:test_ui>)
