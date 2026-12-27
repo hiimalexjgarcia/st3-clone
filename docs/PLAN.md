@@ -162,13 +162,13 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 3 — Document/editing MVP
 
-- [x] S3M load/save through document model (`st3_doc`: decode/encode patterns, conservative rewrite, save/reload).
-- [x] Pattern editor: qwerty note entry + note cut, hex ins/vol/cmd/info, 32-channel windowed view, octave/step controls.
+- [x] S3M load/save through document model (`st3_doc`: true S3M note/volume sentinels, SCRM validation, `defaultpan252` preservation, spec-compliant `patDataLen`, refreshed parapointers after `st3_doc_write_back`, typed block layout, safe PCM copy bounds).
+- [x] Pattern editor: qwerty note entry + note cut, `A-Z` effect command entry, hex ins/vol/info with field guards/highlighting, full 13-char cell render, pattern switching (`F1 Enter`, `[/]`, `Ctrl+Left/Right`), 32-channel windowed view, octave/step controls.
 - [x] Order editing: hex edit, insert/delete, live reload, undo for value edits.
 - [x] Instrument list: type/name view, rename prompt.
 - [x] Global/header editing: song name, speed/tempo/global vol edits, save-as.
 - [x] Undo/redo command stack (Ctrl+Z/Ctrl+Y) for cell edits.
-- [x] Live edit while playing: save/reload applies via engine load; engine state reads locked (finer-grained lock discipline pending).
+- [x] Live edit while playing: save/reload applies via engine load; reload frees prior allocations, recovers cleanly from load failures, preserves order/row via `st3_engine_play_at`, tracks explicit pause state, honors soundcard selection, and owns audio device names (`engine_unit` test added; finer-grained live-apply lock discipline still pending).
 
 ### Phase 4 — ST3 UI coverage
 
@@ -179,8 +179,8 @@ S3M bytes are the stable interchange format for st3play.
 
 ### Phase 5 — Quality and packaging
 
-- [x] ASan/UBSan build option, CI workflow, CTest smoke/unit/fuzz-smoke tests added.
-- [x] Seed S3M corpus and fuzz-smoke harness added (long-running fuzzer still optional).
+- [x] ASan/UBSan build option, CI workflow, CTest smoke/unit/fuzz-smoke tests added (mixer-hook declarations added via `src/engine/st3_mixer_hooks.h` for GCC 14+ compatibility without patching `third_party/st3play`; doc/roundtrip/fuzz tests built as CMake targets and instrumented under `ST3_SANITIZE=ON`).
+- [x] Seed S3M corpus and fuzz-smoke harness added; `smoke_render.sh` now exercises the in-repo S3M corpus (`note.s3m`, `empty.s3m`, `adlib.s3m`) in addition to optional external fixtures (long-running fuzzer still optional).
 - [~] Linux packaging script/release workflow added; macOS/Windows packaging pending.
 - [x] README/plan/notices updated; user guide added (`docs/USER_GUIDE.md`).
 

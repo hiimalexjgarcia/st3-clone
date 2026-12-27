@@ -31,12 +31,12 @@ Notes:
 
 - `F1` Orders/Globals, `F2` Pattern, `F3` Instruments, `F4` Library stub, `F5` Info, `F9` Status, `Shift+F9` Setup, `F10` Help
 - `F5`/`Shift+F5` Play song, `F6` Play (MVP: from current order), `Shift+F6` Play from current order
-- `F7` Play from mark/cursor, `Shift+F7` Set/clear mark, `Space` Pause, `F8`/`Esc` Stop
-- `Left/Right` Order seek (non-pattern pages), `Home` Restart
-- `Ctrl+R` Load module prompt, `Ctrl+S` Save, `Ctrl+W`/`Ctrl+Shift+S` Save As, `Ctrl+Q` Quit
+- `F7` Play from mark/cursor, `Shift+F7` Set/clear mark, `Space` Pause, `F8` Stop, `Esc` Main menu
+- `Left/Right` Order seek (non-pattern pages), `Home` Restart (non-pattern pages)
+- `Ctrl+R` Load module prompt, `Ctrl+N` New/clear song, `Ctrl+Shift+N` Song name, `Ctrl+S` Save, `Ctrl+W`/`Ctrl+Shift+S` Save As, `Ctrl+Q` Quit
 - `Ctrl+Z` Undo, `Ctrl+Y` or `Ctrl+Shift+Z` Redo, `Ctrl+P` Approx length (stderr)
-- Pattern: qwerty note entry, `.` note cut, hex ins/vol/cmd/info, `Tab` channel, `F11/F12` octave, `+/-` edit step
-- F1: `Ins/Del` order insert/delete, `S/s` speed, `T/t` tempo, `G/g` global volume, `Ctrl+N` song name
+- Pattern (F2): qwerty note (note column), `.` note cut (note column), `A-Z` effect command (command column), hex ins/vol/info, `[/]` or `Ctrl+Left/Right` switch pattern, `Tab`/`Shift+Tab` channel, `F11/F12` octave, `+/-` edit step
+- F1: `Enter` open pattern at order, `Ins/Del` order insert/delete, hex edit, `S/s` speed, `T/t` tempo, `G/g` global volume (`Shift` increments, lowercase decrements)
 - F3: `Enter` rename instrument
 - F9/Shift+F9: `1-8` select audio device
 

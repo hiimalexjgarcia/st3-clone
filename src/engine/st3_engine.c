@@ -6,19 +6,39 @@
 
 #include "dig.h"
 #include "digdata.h"
+#include "st3_mixer_hooks.h"
 #include <SDL2/SDL.h>
-
-void lockMixer(void);
-void unlockMixer(void);
 
 static char g_last_error[256] = "ok";
 static bool g_initialized = false;
 static bool g_module_loaded = false;
+static bool g_paused = false;
+static int g_mix_rate = 44100;
+static int g_mix_buffer_frames = 1024;
+static int g_soundcard = SOUNDCARD_GUS;
 static int g_last_tempo = 125;
 
 static void set_error(const char *msg) {
     if (!msg) msg = "unknown error";
     snprintf(g_last_error, sizeof(g_last_error), "%s", msg);
+}
+
+static void free_song_allocs(void) {
+    for (int i = 0; i < MAX_PATTERNS; i++) {
+        free(song.patp[i]);
+        song.patp[i] = NULL;
+    }
+    for (int i = 0; i < MAX_INSTRUMENTS; i++) {
+        if (song.ins[i].type == 1 && song.ins[i].baseptr != NULL) {
+            free(song.ins[i].baseptr);
+            song.ins[i].baseptr = NULL;
+        }
+    }
+    memset(song.ins, 0, sizeof(song.ins));
+    song.np_patseg = NULL;
+    song.np_patoff = -1;
+    song.adlibused = false;
+    song.moduleLoaded = false;
 }
 
 const char *st3_engine_last_error(void) { return g_last_error; }
@@ -27,11 +47,22 @@ int st3_engine_init(int mix_rate, int mix_buffer_frames, int soundcard) {
     if (g_initialized) return 0;
     if (mix_rate <= 0) mix_rate = 44100;
     if (mix_buffer_frames <= 0) mix_buffer_frames = 1024;
+    if (soundcard != SOUNDCARD_GUS && soundcard != SOUNDCARD_SBPRO && soundcard != -1) {
+        soundcard = SOUNDCARD_GUS;
+    }
+    g_mix_rate = mix_rate;
+    g_mix_buffer_frames = mix_buffer_frames;
+    g_soundcard = soundcard;
     if (!initMusic(mix_rate, mix_buffer_frames)) {
         set_error("initMusic failed");
         return -1;
     }
-    (void)soundcard; /* load selects soundcard; GUS used for load */
+    lockMixer();
+    audio.playing = false;
+    audio.fMixingVol = 32767.0f;
+    unlockMixer();
+    g_module_loaded = false;
+    g_paused = false;
     g_initialized = true;
     set_error("ok");
     return 0;
@@ -42,6 +73,7 @@ void st3_engine_shutdown(void) {
     closeMusic();
     g_initialized = false;
     g_module_loaded = false;
+    g_paused = false;
 }
 
 int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
@@ -54,14 +86,32 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
         return -1;
     }
     lockMixer();
-    bool ok = load_st3_from_ram(data, (uint32_t)len, SOUNDCARD_GUS);
+    audio.playing = false;
+    g_paused = false;
+    shutupsounds();
+    free_song_allocs();
     unlockMixer();
+
+    /* Call unlocked: audio.playing is false (musmixer outputs silence), and on failure
+     * load_st3_from_ram() calls closeMusic()/SDL_CloseAudioDevice(). */
+    bool ok = load_st3_from_ram(data, (uint32_t)len, g_soundcard);
     if (!ok) {
         g_module_loaded = false;
+        g_paused = false;
+        if (!initMusic(g_mix_rate, g_mix_buffer_frames)) {
+            g_initialized = false;
+            set_error("load failed and engine re-init failed");
+            return -1;
+        }
+        lockMixer();
+        audio.playing = false;
+        audio.fMixingVol = 32767.0f;
+        unlockMixer();
         set_error("load_st3_from_ram failed");
         return -1;
     }
     g_module_loaded = true;
+    g_paused = false;
     g_last_tempo = song.header.inittempo ? song.header.inittempo : 125;
     set_error("ok");
     return 0;
@@ -95,12 +145,24 @@ int st3_engine_load_s3m_file(const char *path) {
     return rc;
 }
 
-void st3_engine_play(int order) {
+void st3_engine_play_at(int order, int row) {
     if (!g_initialized || !g_module_loaded) return;
+    if (order < 0) order = 0;
+    if (order > 255) order = 255;
+    if (row < 0) row = 0;
+    if (row > 63) row = 63;
     lockMixer();
-    zplaysong((int16_t)order);
-    audio.playing = true;
+    if (zplaysong((int16_t)order)) {
+        song.np_row = (int16_t)row;
+        song.np_patoff = -1;
+        audio.playing = true;
+        g_paused = false;
+    }
     unlockMixer();
+}
+
+void st3_engine_play(int order) {
+    st3_engine_play_at(order, 0);
 }
 
 void st3_engine_stop(void) {
@@ -108,20 +170,39 @@ void st3_engine_stop(void) {
     lockMixer();
     shutupsounds();
     audio.playing = false;
+    g_paused = false;
     unlockMixer();
 }
 
 void st3_engine_toggle_pause(void) {
-    if (!g_initialized) return;
+    if (!g_initialized || !g_module_loaded) return;
     lockMixer();
-    togglePause();
+    if (audio.playing) {
+        audio.playing = false;
+        g_paused = true;
+    } else if (g_paused) {
+        audio.playing = true;
+        g_paused = false;
+    }
     unlockMixer();
 }
 
 void st3_engine_goto(int order, int row) {
     if (!g_initialized || !g_module_loaded) return;
+    if (order < 0) order = 0;
+    if (order > 255) order = 255;
+    if (row < 0) row = 0;
+    if (row > 63) row = 63;
     lockMixer();
-    zgotosong((int16_t)order, (int16_t)row);
+    if (audio.playing && audio.samplesPerTickInt != 0) {
+        zgotosong((int16_t)order, (int16_t)row);
+    } else {
+        if (zplaysong((int16_t)order)) {
+            song.np_row = (int16_t)row;
+            song.np_patoff = -1;
+        }
+        audio.playing = false;
+    }
     unlockMixer();
 }
 
@@ -154,15 +235,24 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
     if (!f) { set_error("cannot open wav out"); return -1; }
     wav_write_header(f, (uint32_t)out_rate);
 
-    const int frames_per_buf = 1024;
+    int frames_per_buf = (g_mix_buffer_frames > 0 && g_mix_buffer_frames < 1024) ? g_mix_buffer_frames : 1024;
     int16_t *buf = (int16_t *)malloc((size_t)frames_per_buf * 2 * sizeof(int16_t));
     if (!buf) { fclose(f); set_error("oom"); return -1; }
 
     lockMixer();
+    bool prev_render_flag = renderToWavFlag;
     renderToWavFlag = true;
     WAVRender_Flag = true;
     if (!zplaysong(0)) {
-        renderToWavFlag = false; WAVRender_Flag = false; unlockMixer(); free(buf); fclose(f); set_error("zplaysong failed"); return -1;
+        renderToWavFlag = prev_render_flag;
+        WAVRender_Flag = false;
+        audio.playing = false;
+        g_paused = false;
+        unlockMixer();
+        free(buf);
+        fclose(f);
+        set_error("zplaysong failed");
+        return -1;
     }
 
     uint64_t total_frames = 0;
@@ -183,8 +273,10 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
         if (!audio.playing) break;
     }
 
-    renderToWavFlag = false;
+    renderToWavFlag = prev_render_flag;
     WAVRender_Flag = false;
+    audio.playing = false;
+    g_paused = false;
     unlockMixer();
 
     uint32_t data_bytes = (uint32_t)(total_frames * 4u);
@@ -211,14 +303,14 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     memset(out, 0, sizeof(*out));
     out->initialized = g_initialized;
     out->module_loaded = g_module_loaded;
+    if (!g_initialized) return;
+    st3_engine_lock();
     out->mix_rate = (int)audio.outputFreq;
     out->mix_buffer_frames = st3_audio_frames();
     out->soundcard = (int)audio.soundcardtype;
-    if (!g_initialized) return;
-    st3_engine_lock();
     out->playing = audio.playing;
-    out->paused = !audio.playing && g_module_loaded && song.musiccount != 0;
-    out->order = song.np_ord;
+    out->paused = g_paused;
+    out->order = song.breakpat ? song.np_ord : ((song.np_ord > 0) ? (song.np_ord - 1) : 0);
     out->pattern = song.np_pat;
     out->row = song.np_row;
     out->speed = song.musicmax ? song.musicmax : song.header.initspeed;
@@ -229,7 +321,6 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     snprintf(out->module_name, sizeof(out->module_name), "%s", song.header.name);
     st3_engine_unlock();
 }
-
 
 void st3_engine_lock(void) { lockMixer(); }
 void st3_engine_unlock(void) { unlockMixer(); }

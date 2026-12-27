@@ -1,12 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/build/st3-clone"
 TMP="${TMPDIR:-/tmp}/st3-clone-test-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
-cmake --build "$ROOT/build" -j >/dev/null
+if [ "$#" -ge 1 ]; then
+  BIN="$1"
+else
+  BIN="$ROOT/build/st3-clone"
+  cmake --build "$ROOT/build" -j >/dev/null
+fi
+
+check_corpus_file() {
+  local name="$1"
+  local expect_audio="$2"
+  local wav_seconds="$3"
+  local src="$ROOT/tests/corpus/$name.s3m"
+  local rewritten="$TMP/$name-rewrite.s3m"
+  local wava="$TMP/$name-a.wav"
+  local wavb="$TMP/$name-b.wav"
+  "$BIN" "$src" --save-s3m "$rewritten" >/dev/null
+  "$BIN" "$src" --render-wav "$wava" --wav-seconds "$wav_seconds" --wav-rate 44100 >/dev/null
+  "$BIN" "$rewritten" --render-wav "$wavb" --wav-seconds "$wav_seconds" --wav-rate 44100 >/dev/null
+  python3 - "$wava" "$wavb" "$expect_audio" "$name" <<'PY'
+import sys, wave, hashlib, numpy as np
+a, b, expect_audio, name = sys.argv[1], sys.argv[2], sys.argv[3] == '1', sys.argv[4]
+def read_wav(p):
+  with wave.open(p, 'rb') as w:
+    assert w.getnchannels() == 2, w.getnchannels()
+    assert w.getsampwidth() == 2, w.getsampwidth()
+    assert w.getframerate() == 44100, w.getframerate()
+    frames = w.getnframes()
+    data = np.frombuffer(w.readframes(frames), dtype=np.int16)
+  return frames, data
+fa, da = read_wav(a)
+fb, db = read_wav(b)
+if expect_audio:
+  assert fa > 0 and fb > 0, (fa, fb)
+  assert int(np.max(np.abs(da))) > 100, int(np.max(np.abs(da)))
+ha = hashlib.sha256(da.tobytes()).hexdigest()
+hb = hashlib.sha256(db.tobytes()).hexdigest()
+assert ha == hb, (name, ha, hb)
+print(f'ok-corpus-{name}')
+PY
+}
+
+check_corpus_file note 1 8
+check_corpus_file empty 0 2
+check_corpus_file adlib 0 2
 
 FIXTURE="${ST3_TEST_S3M:-/tmp/user/1000/opencode/openmpt-073/test/test.s3m}"
 ARMANI="${ST3_TEST_ARMANI:-/tmp/user/1000/opencode/st3ref/ARMANI.S3M}"

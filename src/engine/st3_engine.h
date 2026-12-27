@@ -29,6 +29,7 @@ void st3_engine_shutdown(void);
 int st3_engine_load_s3m_file(const char *path);
 int st3_engine_load_s3m_mem(const uint8_t *data, size_t len);
 void st3_engine_play(int order);
+void st3_engine_play_at(int order, int row);
 void st3_engine_stop(void);
 void st3_engine_toggle_pause(void);
 void st3_engine_goto(int order, int row);

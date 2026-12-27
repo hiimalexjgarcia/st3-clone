@@ -1,42 +1,449 @@
 #include "engine/st3_doc.h"
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
 
-static int test_encode_decode_empty(void) {
-    st3_doc_t doc;
-    memset(&doc,0,sizeof(doc));
-    doc.pat_num=1; doc.ord_num=1; doc.ins_num=0;
-    doc.orders[0]=0;
-    doc.data = (uint8_t*)calloc(1, 0x60);
-    doc.len = 0x60;
-    if (st3_doc_decode_patterns(&doc)!=0) { fprintf(stderr,"decode failed\n"); return 1; }
-    st3_cell_t *c = st3_doc_cell(&doc,0,0,0);
-    if (!c) { fprintf(stderr,"no cell\n"); st3_doc_free(&doc); return 1; }
-    c->note=0x34; c->ins=1; c->vol=2; c->cmd=3; c->info=4;
-    uint8_t *out=NULL; size_t len=0;
-    if (st3_doc_encode_pattern(&doc,0,&out,&len)!=0) { fprintf(stderr,"encode failed\n"); st3_doc_free(&doc); return 1; }
-    /* decode back by placing into doc */
-    st3_doc_t d2; memset(&d2,0,sizeof(d2));
-    d2.pat_num=1; d2.ord_num=1; d2.ins_num=0; d2.orders[0]=0;
-    size_t plen = 2+len;
-    d2.data = (uint8_t*)calloc(1, 0x60 + 2 + plen);
-    d2.len = 0x60 + 2 + plen;
-    d2.pat_ptr[0]=4; /* para 4 => offset 64 */
-    d2.data[64]= (uint8_t)(len & 0xFF); d2.data[65]=(uint8_t)(len>>8);
-    memcpy(d2.data+66,out,len);
-    if (st3_doc_decode_patterns(&d2)!=0) { fprintf(stderr,"decode2 failed\n"); free(out); st3_doc_free(&doc); st3_doc_free(&d2); return 1; }
-    st3_cell_t *c2 = st3_doc_cell(&d2,0,0,0);
-    if (!c2 || c2->note!=0x34 || c2->ins!=1 || c2->vol!=2 || c2->cmd!=3 || c2->info!=4) {
-        fprintf(stderr,"mismatch %02X %02X %02X %02X %02X\n", c2?c2->note:0,c2?c2->ins:0,c2?c2->vol:0,c2?c2->cmd:0,c2?c2->info:0);
-        free(out); st3_doc_free(&doc); st3_doc_free(&d2); return 1;
-    }
-    free(out); st3_doc_free(&doc); st3_doc_free(&d2);
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
+static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFFu); p[1] = (uint8_t)((v >> 8) & 0xFFu); }
+static void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static int write_temp_file(const uint8_t *data, size_t len, char out_path[64]) {
+    strcpy(out_path, "/tmp/st3-doc-test-XXXXXX");
+    int fd = mkstemp(out_path);
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "wb");
+    if (!f) { close(fd); remove(out_path); return -1; }
+    if (fwrite(data, 1, len, f) != len) { fclose(f); remove(out_path); return -1; }
+    if (fclose(f) != 0) { remove(out_path); return -1; }
     return 0;
 }
 
+static int test_encode_decode_empty(void) {
+    st3_doc_t doc;
+    memset(&doc, 0, sizeof(doc));
+    doc.pat_num = 1;
+    doc.ord_num = 1;
+    doc.orders[0] = 0;
+    doc.data = (uint8_t *)calloc(1, 0x60);
+    doc.len = 0x60;
+    if (st3_doc_decode_patterns(&doc) != 0) { fprintf(stderr, "decode failed\n"); st3_doc_free(&doc); return 1; }
+
+    st3_cell_t *empty = st3_doc_cell(&doc, 0, 1, 2);
+    if (!empty || empty->note != ST3DOC_NOTE_NONE || empty->vol != ST3DOC_VOL_NONE || empty->ins != 0) {
+        fprintf(stderr, "empty cell sentinel mismatch\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    st3_cell_t *c = st3_doc_cell(&doc, 0, 0, 0);
+    if (!c) { fprintf(stderr, "no cell\n"); st3_doc_free(&doc); return 1; }
+    c->note = 0x34; c->ins = 1; c->vol = 2; c->cmd = 3; c->info = 4;
+
+    uint8_t *out = NULL;
+    size_t len = 0;
+    if (st3_doc_encode_pattern(&doc, 0, &out, &len) != 0) { fprintf(stderr, "encode failed\n"); st3_doc_free(&doc); return 1; }
+
+    st3_doc_t d2;
+    memset(&d2, 0, sizeof(d2));
+    d2.pat_num = 1;
+    d2.ord_num = 1;
+    d2.orders[0] = 0;
+    size_t pat_off = 0x60;
+    size_t pat_total = 2 + len;
+    d2.data = (uint8_t *)calloc(1, pat_off + pat_total);
+    d2.len = pat_off + pat_total;
+    d2.pat_ptr[0] = (uint16_t)(pat_off / 16u);
+    wr16(d2.data + pat_off, (uint16_t)pat_total); /* S3M length includes its 2-byte prefix */
+    memcpy(d2.data + pat_off + 2, out, len);
+
+    if (st3_doc_decode_patterns(&d2) != 0) {
+        fprintf(stderr, "decode2 failed\n");
+        free(out); st3_doc_free(&doc); st3_doc_free(&d2);
+        return 1;
+    }
+    st3_cell_t *c2 = st3_doc_cell(&d2, 0, 0, 0);
+    st3_cell_t *e2 = st3_doc_cell(&d2, 0, 63, 31);
+    if (!c2 || c2->note != 0x34 || c2->ins != 1 || c2->vol != 2 || c2->cmd != 3 || c2->info != 4) {
+        fprintf(stderr, "mismatch %02X %02X %02X %02X %02X\n",
+                c2 ? c2->note : 0, c2 ? c2->ins : 0, c2 ? c2->vol : 0, c2 ? c2->cmd : 0, c2 ? c2->info : 0);
+        free(out); st3_doc_free(&doc); st3_doc_free(&d2);
+        return 1;
+    }
+    if (!e2 || e2->note != ST3DOC_NOTE_NONE || e2->vol != ST3DOC_VOL_NONE) {
+        fprintf(stderr, "trailing empty cell mismatch\n");
+        free(out); st3_doc_free(&doc); st3_doc_free(&d2);
+        return 1;
+    }
+    free(out);
+    st3_doc_free(&doc);
+    st3_doc_free(&d2);
+    return 0;
+}
+
+static int test_cell_sentinels_roundtrip(void) {
+    st3_doc_t doc;
+    memset(&doc, 0, sizeof(doc));
+    doc.pat_num = 1;
+    doc.ord_num = 1;
+    doc.orders[0] = 0;
+    doc.data = (uint8_t *)calloc(1, 0x60);
+    doc.len = 0x60;
+    if (st3_doc_decode_patterns(&doc) != 0) { st3_doc_free(&doc); return 1; }
+
+    /* C-0 note with volume 0 */
+    st3_cell_t *c0 = st3_doc_cell(&doc, 0, 0, 0);
+    c0->note = 0x00; c0->ins = 1; c0->vol = 0x00;
+    /* Instrument-only cell (note empty) */
+    st3_cell_t *c1 = st3_doc_cell(&doc, 0, 1, 2);
+    c1->note = ST3DOC_NOTE_NONE; c1->ins = 5; c1->vol = ST3DOC_VOL_NONE;
+    /* Note cut */
+    st3_cell_t *c2 = st3_doc_cell(&doc, 0, 2, 3);
+    c2->note = ST3DOC_NOTE_CUT; c2->ins = 0; c2->vol = ST3DOC_VOL_NONE;
+    /* Last row, last channel */
+    st3_cell_t *c3 = st3_doc_cell(&doc, 0, 63, 31);
+    c3->note = 0x4B; c3->ins = 2; c3->vol = 0x40; c3->cmd = 1; c3->info = 0x06;
+
+    uint8_t *packed = NULL;
+    size_t plen = 0;
+    if (st3_doc_encode_pattern(&doc, 0, &packed, &plen) != 0) { st3_doc_free(&doc); return 1; }
+
+    st3_doc_t d2;
+    memset(&d2, 0, sizeof(d2));
+    d2.pat_num = 1;
+    d2.ord_num = 1;
+    d2.data = (uint8_t *)calloc(1, 0x60 + 2 + plen);
+    d2.len = 0x60 + 2 + plen;
+    d2.pat_ptr[0] = 6; /* 0x60 */
+    wr16(d2.data + 0x60, (uint16_t)(2 + plen));
+    memcpy(d2.data + 0x62, packed, plen);
+    free(packed);
+
+    if (st3_doc_decode_patterns(&d2) != 0) { st3_doc_free(&doc); st3_doc_free(&d2); return 1; }
+
+    st3_cell_t *r0 = st3_doc_cell(&d2, 0, 0, 0);
+    st3_cell_t *r1 = st3_doc_cell(&d2, 0, 1, 2);
+    st3_cell_t *r2 = st3_doc_cell(&d2, 0, 2, 3);
+    st3_cell_t *r3 = st3_doc_cell(&d2, 0, 63, 31);
+    st3_cell_t *re = st3_doc_cell(&d2, 0, 10, 10);
+    int rc = 0;
+    if (r0->note != 0x00 || r0->ins != 1 || r0->vol != 0x00) { fprintf(stderr, "C-0/vol0 mismatch\n"); rc = 1; }
+    if (r1->note != ST3DOC_NOTE_NONE || r1->ins != 5 || r1->vol != ST3DOC_VOL_NONE) { fprintf(stderr, "ins-only mismatch\n"); rc = 1; }
+    if (r2->note != ST3DOC_NOTE_CUT || r2->ins != 0 || r2->vol != ST3DOC_VOL_NONE) { fprintf(stderr, "notecut mismatch\n"); rc = 1; }
+    if (r3->note != 0x4B || r3->ins != 2 || r3->vol != 0x40 || r3->cmd != 1 || r3->info != 0x06) { fprintf(stderr, "row63 ch31 mismatch\n"); rc = 1; }
+    if (re->note != ST3DOC_NOTE_NONE || re->vol != ST3DOC_VOL_NONE) { fprintf(stderr, "empty mismatch\n"); rc = 1; }
+
+    st3_doc_free(&doc);
+    st3_doc_free(&d2);
+    return rc;
+}
+
+static int test_invalid_headers(void) {
+    uint8_t bad[0x80];
+    memset(bad, 0, sizeof(bad));
+    char path[64];
+
+    /* Missing SCRM magic */
+    if (write_temp_file(bad, sizeof(bad), path) != 0) return 1;
+    st3_doc_t doc;
+    int rc = st3_doc_load_file(&doc, path);
+    remove(path);
+    if (rc == 0) { fprintf(stderr, "expected failure on missing SCRM\n"); st3_doc_free(&doc); return 1; }
+
+    /* ord_num > ST3DOC_MAX_ORDERS */
+    memcpy(bad + 0x2C, "SCRM", 4);
+    wr16(bad + 0x20, ST3DOC_MAX_ORDERS + 1);
+    if (write_temp_file(bad, sizeof(bad), path) != 0) return 1;
+    rc = st3_doc_load_file(&doc, path);
+    remove(path);
+    if (rc == 0) { fprintf(stderr, "expected failure on excessive ord_num\n"); st3_doc_free(&doc); return 1; }
+
+    return 0;
+}
+
+static int test_write_back_full_and_double(void) {
+    /* Layout: header 0x60 + 2 orders + 2 ins ptrs + 1 pat ptr + 32 pan bytes = 0xA0.
+     * ins0 (PCM) at 0xA0 (80 bytes -> 0xF0)
+     * ins1 (AdLib) at 0xF0 (80 bytes -> 0x140)
+     * smp0 (32 bytes) at 0x140 (32 bytes -> 0x160)
+     * pat0 (64 empty rows) at 0x160 (66 bytes -> 0x1A2) */
+    uint8_t raw[0x1B0];
+    memset(raw, 0, sizeof(raw));
+    memcpy(raw, "FullSong", 8);
+    raw[0x1C] = 0x1A; raw[0x1D] = 16;
+    wr16(raw + 0x20, 2);
+    wr16(raw + 0x22, 2);
+    wr16(raw + 0x24, 1);
+    wr16(raw + 0x28, 0x1320);
+    wr16(raw + 0x2A, 2);
+    memcpy(raw + 0x2C, "SCRM", 4);
+    raw[0x30] = 64; raw[0x31] = 6; raw[0x32] = 125; raw[0x33] = 0x30; raw[0x34] = 16; raw[0x35] = 252;
+    memset(raw + 0x40, 255, 32);
+    raw[0x40] = 0;
+
+    raw[0x60] = 0; raw[0x61] = 255;
+    wr16(raw + 0x62, 0x0A); /* ins0 -> 0xA0 */
+    wr16(raw + 0x64, 0x0F); /* ins1 -> 0xF0 */
+    wr16(raw + 0x66, 0x16); /* pat0 -> 0x160 */
+    for (int i = 0; i < 32; i++) raw[0x68 + i] = (uint8_t)(0x20 | (i & 0x0F));
+
+    /* ins0: PCM 32 bytes at para 0x14 */
+    raw[0xA0] = 1;
+    raw[0xA0 + 13] = 0;
+    wr16(raw + 0xA0 + 14, 0x14);
+    wr32(raw + 0xA0 + 16, 32);
+    raw[0xA0 + 28] = 64;
+    memcpy(raw + 0xA0 + 0x30, "OrigPCM", 7);
+    memcpy(raw + 0xA0 + 0x4C, "SCRS", 4);
+
+    /* ins1: AdLib */
+    raw[0xF0] = 2;
+    raw[0xF0 + 28] = 60;
+    memcpy(raw + 0xF0 + 0x30, "OrigADL", 7);
+    memcpy(raw + 0xF0 + 0x4C, "SCRI", 4);
+
+    /* sample payload */
+    uint8_t sample[32];
+    for (int i = 0; i < 32; i++) sample[i] = (uint8_t)(0x80 + i);
+    memcpy(raw + 0x140, sample, 32);
+
+    /* pat0: 64 empty rows */
+    wr16(raw + 0x160, 2 + 64);
+
+    char path[64], out_path[64];
+    if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
+    st3_doc_t doc;
+    if (st3_doc_load_file(&doc, path) != 0) { remove(path); fprintf(stderr, "load full failed\n"); return 1; }
+    remove(path);
+
+    if (!doc.has_default_pan || doc.default_pan[5] != (0x20 | 5)) {
+        fprintf(stderr, "pan load mismatch\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Grow ord_num (simulate order insert) and edit row 63 ch 31 */
+    doc.orders[2] = 255;
+    doc.orders[1] = 0;
+    doc.ord_num = 3;
+    st3_cell_t *c = st3_doc_cell(&doc, 0, 63, 31);
+    c->note = 0x40; c->ins = 1; c->vol = 0x00; c->cmd = 2; c->info = 0x00;
+
+    /* First write-back */
+    if (st3_doc_write_back(&doc) != 0) { fprintf(stderr, "write_back 1 failed\n"); st3_doc_free(&doc); return 1; }
+
+    /* Rename instrument AFTER first write-back (proves ins_ptr refresh) */
+    if (st3_doc_set_instrument_name(&doc, 1, "RenamedPCM") != 0) {
+        fprintf(stderr, "rename after wb1 failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (st3_doc_set_instrument_name(&doc, 2, "RenamedADL") != 0) {
+        fprintf(stderr, "rename adl after wb1 failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Second write-back via save_file */
+    strcpy(out_path, "/tmp/st3-doc-out-XXXXXX");
+    int fd = mkstemp(out_path);
+    if (fd < 0) { st3_doc_free(&doc); return 1; }
+    close(fd);
+    if (st3_doc_save_file(&doc, out_path) != 0) {
+        fprintf(stderr, "save_file failed\n");
+        remove(out_path);
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Verify encoded patDataLen prefix on disk == 2 + encoded_len */
+    uint8_t *enc = NULL;
+    size_t enc_len = 0;
+    if (st3_doc_encode_pattern(&doc, 0, &enc, &enc_len) != 0) {
+        remove(out_path);
+        st3_doc_free(&doc);
+        return 1;
+    }
+    size_t pat_off = (size_t)doc.pat_ptr[0] * 16u;
+    uint16_t on_disk_plen = rd16(doc.data + pat_off);
+    free(enc);
+    st3_doc_free(&doc);
+    if (on_disk_plen != (uint16_t)(2 + enc_len)) {
+        fprintf(stderr, "patDataLen mismatch: got %u expected %u\n", (unsigned)on_disk_plen, (unsigned)(2 + enc_len));
+        remove(out_path);
+        return 1;
+    }
+
+    /* Reload and check everything */
+    st3_doc_t d2;
+    if (st3_doc_load_file(&d2, out_path) != 0) {
+        fprintf(stderr, "reload full failed\n");
+        remove(out_path);
+        return 1;
+    }
+    remove(out_path);
+
+    int rc = 0;
+    if (d2.ord_num != 3 || d2.orders[0] != 0 || d2.orders[1] != 0 || d2.orders[2] != 255) {
+        fprintf(stderr, "orders mismatch after reload\n"); rc = 1;
+    }
+    if (!d2.has_default_pan) { fprintf(stderr, "lost default_pan\n"); rc = 1; }
+    for (int i = 0; i < 32; i++) {
+        if (d2.default_pan[i] != (uint8_t)(0x20 | (i & 0x0F))) { fprintf(stderr, "pan[%d] mismatch\n", i); rc = 1; break; }
+    }
+    if (strcmp(st3_doc_instrument_name(&d2, 1), "RenamedPCM") != 0) { fprintf(stderr, "ins1 name mismatch\n"); rc = 1; }
+    if (strcmp(st3_doc_instrument_name(&d2, 2), "RenamedADL") != 0) { fprintf(stderr, "ins2 name mismatch\n"); rc = 1; }
+
+    size_t ioff = (size_t)d2.ins_ptr[0] * 16u;
+    uint32_t smem = ((uint32_t)d2.data[ioff + 13] << 16) | (uint32_t)rd16(d2.data + ioff + 14);
+    size_t soff = (size_t)smem * 16u;
+    if (smem == 0 || soff + 32 > d2.len || memcmp(d2.data + soff, sample, 32) != 0) {
+        fprintf(stderr, "sample payload mismatch\n"); rc = 1;
+    }
+    st3_cell_t *r = st3_doc_cell(&d2, 0, 63, 31);
+    if (!r || r->note != 0x40 || r->ins != 1 || r->vol != 0x00 || r->cmd != 2 || r->info != 0x00) {
+        fprintf(stderr, "row63 ch31 reload mismatch\n"); rc = 1;
+    }
+    st3_doc_free(&d2);
+    return rc;
+}
+
+static int test_multiple_empty_patterns(void) {
+    uint8_t raw[0x80];
+    memset(raw, 0, sizeof(raw));
+    wr16(raw + 0x20, 3);
+    wr16(raw + 0x22, 0);
+    wr16(raw + 0x24, 3);
+    memcpy(raw + 0x2C, "SCRM", 4);
+    raw[0x60] = 0; raw[0x61] = 1; raw[0x62] = 2;
+    /* All three pat_ptr values left at 0 (empty). */
+
+    char path[64];
+    if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
+    st3_doc_t doc;
+    if (st3_doc_load_file(&doc, path) != 0) { remove(path); return 1; }
+    remove(path);
+
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x30;
+    st3_doc_cell(&doc, 1, 0, 0)->note = 0x40;
+    st3_doc_cell(&doc, 2, 0, 0)->note = 0x50;
+
+    if (st3_doc_write_back(&doc) != 0) { st3_doc_free(&doc); return 1; }
+    if (doc.pat_ptr[0] == 0 || doc.pat_ptr[1] == 0 || doc.pat_ptr[2] == 0 ||
+        doc.pat_ptr[0] == doc.pat_ptr[1] || doc.pat_ptr[1] == doc.pat_ptr[2] || doc.pat_ptr[0] == doc.pat_ptr[2]) {
+        fprintf(stderr, "empty pattern parapointer collision: %u %u %u\n",
+                doc.pat_ptr[0], doc.pat_ptr[1], doc.pat_ptr[2]);
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    if (st3_doc_decode_patterns(&doc) != 0) { st3_doc_free(&doc); return 1; }
+    int rc = 0;
+    if (st3_doc_cell(&doc, 0, 0, 0)->note != 0x30 ||
+        st3_doc_cell(&doc, 1, 0, 0)->note != 0x40 ||
+        st3_doc_cell(&doc, 2, 0, 0)->note != 0x50) {
+        fprintf(stderr, "distinct empty pattern notes lost\n");
+        rc = 1;
+    }
+    st3_doc_free(&doc);
+    return rc;
+}
+
+static int test_malformed_pcm_sample_safety(void) {
+    uint8_t raw[0x120];
+    memset(raw, 0, sizeof(raw));
+    wr16(raw + 0x20, 1);
+    wr16(raw + 0x22, 2);
+    wr16(raw + 0x24, 0);
+    memcpy(raw + 0x2C, "SCRM", 4);
+    raw[0x60] = 255;
+    wr16(raw + 0x61, 0x07); /* ins0 -> 0x70 */
+    wr16(raw + 0x63, 0x0C); /* ins1 -> 0xC0 */
+
+    /* ins0: slen = 0xFFFFFFF0, 16-bit + stereo flags, smem = 0x11 -> 0x110 (16 bytes available) */
+    raw[0x70] = 1;
+    raw[0x70 + 13] = 0;
+    wr16(raw + 0x70 + 14, 0x11);
+    wr32(raw + 0x70 + 16, 0xFFFFFFF0u);
+    raw[0x70 + 31] = 6; /* stereo | 16-bit */
+
+    /* ins1: smem = 0 with non-zero length */
+    raw[0xC0] = 1;
+    raw[0xC0 + 13] = 0;
+    wr16(raw + 0xC0 + 14, 0);
+    wr32(raw + 0xC0 + 16, 128);
+
+    char path[64];
+    if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
+    st3_doc_t doc;
+    if (st3_doc_load_file(&doc, path) != 0) { remove(path); return 1; }
+    remove(path);
+
+    int rc = 0;
+    if (st3_doc_write_back(&doc) != 0) { fprintf(stderr, "malformed PCM write_back failed\n"); rc = 1; }
+    else {
+        size_t i1 = (size_t)doc.ins_ptr[1] * 16u;
+        uint32_t smem1 = ((uint32_t)doc.data[i1 + 13] << 16) | (uint32_t)rd16(doc.data + i1 + 14);
+        if (smem1 != 0) { fprintf(stderr, "expected smem1==0, got %u\n", (unsigned)smem1); rc = 1; }
+    }
+    st3_doc_free(&doc);
+    return rc;
+}
+
+static int test_new_empty_and_load_mem(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) { fprintf(stderr, "new_empty failed\n"); return 1; }
+    int rc = 0;
+    if (doc.ord_num != 2 || doc.pat_num != 1 || doc.ins_num != 0 || doc.has_default_pan) {
+        fprintf(stderr, "new_empty header fields mismatch\n");
+        rc = 1;
+    }
+    if (memcmp(doc.data + 0x2C, "SCRM", 4) != 0 || doc.data[0x35] != 0) {
+        fprintf(stderr, "new_empty SCRM/pan mismatch\n");
+        rc = 1;
+    }
+    for (int i = 0; i < 16; i++) {
+        if (doc.data[0x40 + i] != (uint8_t)i) { fprintf(stderr, "ch %d not enabled\n", i); rc = 1; break; }
+    }
+    for (int i = 16; i < 32; i++) {
+        if (doc.data[0x40 + i] != 255) { fprintf(stderr, "ch %d not disabled\n", i); rc = 1; break; }
+    }
+
+    st3_cell_t *c = st3_doc_cell(&doc, 0, 0, 0);
+    if (!c) { st3_doc_free(&doc); return 1; }
+    c->note = 0x40; c->cmd = 1; c->info = 0x06;
+    if (st3_doc_write_back(&doc) != 0) { fprintf(stderr, "new_empty write_back failed\n"); st3_doc_free(&doc); return 1; }
+
+    st3_doc_t d2;
+    if (st3_doc_load_mem(&d2, doc.data, doc.len, "mem.s3m") != 0) {
+        fprintf(stderr, "load_mem failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    st3_cell_t *c2 = st3_doc_cell(&d2, 0, 0, 0);
+    if (!c2 || c2->note != 0x40 || c2->cmd != 1 || c2->info != 0x06) {
+        fprintf(stderr, "load_mem roundtrip mismatch\n");
+        rc = 1;
+    }
+    st3_doc_free(&d2);
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
-    if (test_encode_decode_empty()!=0) return 1;
+    if (test_encode_decode_empty() != 0) return 1;
+    if (test_cell_sentinels_roundtrip() != 0) return 1;
+    if (test_invalid_headers() != 0) return 1;
+    if (test_write_back_full_and_double() != 0) return 1;
+    if (test_multiple_empty_patterns() != 0) return 1;
+    if (test_malformed_pcm_sample_safety() != 0) return 1;
+    if (test_new_empty_and_load_mem() != 0) return 1;
     printf("ok\n");
     return 0;
 }

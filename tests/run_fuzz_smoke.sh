@@ -4,18 +4,34 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="${TMPDIR:-/tmp}/st3-clone-fuzz-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
-gcc -I"$ROOT" -I"$ROOT/src" -I"$ROOT/third_party/st3play" -o "$TMP/fuzz_doc" "$ROOT/tests/fuzz_doc.c" "$ROOT/src/engine/st3_doc.c"
+
+if [ "$#" -ge 1 ]; then
+  EXE="$1"
+elif [ -x "$ROOT/build/fuzz_doc" ]; then
+  EXE="$ROOT/build/fuzz_doc"
+else
+  EXE="$TMP/fuzz_doc"
+  ${CC:-gcc} ${CFLAGS:-} -I"$ROOT" -I"$ROOT/src" -I"$ROOT/third_party/st3play" -o "$EXE" "$ROOT/tests/fuzz_doc.c" "$ROOT/src/engine/st3_doc.c"
+fi
+
 # smoke known files/corpus
 for f in "$ROOT"/tests/corpus/*.s3m /tmp/user/1000/opencode/openmpt-073/test/test.s3m /tmp/user/1000/opencode/st3ref/ARMANI.S3M; do
-  [ -f "$f" ] && "$TMP/fuzz_doc" "$f"
+  [ -f "$f" ] && "$EXE" "$f"
 done
-# random bytes
-python3 - <<'PY' "$TMP/fuzz_doc"
-import os,random,subprocess,sys,tempfile
+# random bytes + SCRM-stamped buffers to exercise decode/write_back past magic check
+python3 - <<'PY' "$EXE"
+import os,struct,subprocess,sys,tempfile
 exe=sys.argv[1]
 for n in [0,1,2,16,64,256,1024,4096]:
   d=os.urandom(n)
   with tempfile.NamedTemporaryFile(delete=False) as tf: tf.write(d); name=tf.name
+  subprocess.run([exe,name], check=True)
+  os.unlink(name)
+for n in [96,128,256,512,1024,2048]:
+  buf=bytearray(os.urandom(n))
+  buf[0x2C:0x30]=b'SCRM'
+  struct.pack_into('<HHH', buf, 0x20, buf[0x20] % 32, buf[0x22] % 8, buf[0x24] % 8)
+  with tempfile.NamedTemporaryFile(delete=False) as tf: tf.write(buf); name=tf.name
   subprocess.run([exe,name], check=True)
   os.unlink(name)
 print('ok-fuzz-smoke')

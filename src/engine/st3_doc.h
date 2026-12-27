@@ -9,6 +9,10 @@
 #define ST3DOC_MAX_INS 99
 #define ST3DOC_MAX_PAT 100
 
+#define ST3DOC_NOTE_NONE 0xFFu
+#define ST3DOC_NOTE_CUT  0xFEu
+#define ST3DOC_VOL_NONE  0xFFu
+
 typedef struct {
     uint8_t note, ins, vol, cmd, info;
 } st3_cell_t;
@@ -22,6 +26,8 @@ typedef struct st3_doc {
     char name[29];
     uint16_t ord_num, ins_num, pat_num;
     uint8_t init_speed, init_tempo, global_vol, master_vol;
+    bool has_default_pan;
+    uint8_t default_pan[32];
     uint8_t orders[ST3DOC_MAX_ORDERS];
     uint16_t ins_ptr[ST3DOC_MAX_INS];
     uint16_t pat_ptr[ST3DOC_MAX_PAT];
@@ -30,6 +36,8 @@ typedef struct st3_doc {
     st3_cell_t *patterns; /* [pat][row][ch] */
 } st3_doc_t;
 
+int st3_doc_load_mem(st3_doc_t *doc, const uint8_t *data, size_t len, const char *path);
+int st3_doc_new_empty(st3_doc_t *doc);
 int st3_doc_load_file(st3_doc_t *doc, const char *path);
 int st3_doc_save_file(st3_doc_t *doc, const char *path);
 void st3_doc_free(st3_doc_t *doc);
