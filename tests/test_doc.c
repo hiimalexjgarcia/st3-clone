@@ -439,7 +439,8 @@ static int test_new_empty_and_load_mem(void) {
         rc = 1;
     }
     for (int i = 0; i < 16; i++) {
-        if (doc.data[0x40 + i] != (uint8_t)i) { fprintf(stderr, "ch %d not enabled\n", i); rc = 1; break; }
+        uint8_t expect = (uint8_t)((i & 1) ? (8 + i / 2) : (i / 2)); /* L1, R1, ..., L8, R8 */
+        if (doc.data[0x40 + i] != expect) { fprintf(stderr, "ch %d not enabled\n", i); rc = 1; break; }
     }
     for (int i = 16; i < 32; i++) {
         if (doc.data[0x40 + i] != 255) { fprintf(stderr, "ch %d not disabled\n", i); rc = 1; break; }
@@ -768,6 +769,65 @@ cleanup:
     return rc;
 }
 
+static int test_header_opts_and_channels(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    int rc = 0;
+
+    if (strcmp(st3_doc_channel_label(0), "L1") != 0 ||
+        strcmp(st3_doc_channel_label(7), "L8") != 0 ||
+        strcmp(st3_doc_channel_label(8), "R1") != 0 ||
+        strcmp(st3_doc_channel_label(15), "R8") != 0 ||
+        strcmp(st3_doc_channel_label(16), "A1") != 0 ||
+        strcmp(st3_doc_channel_label(24), "A9") != 0 ||
+        strcmp(st3_doc_channel_label(25), "BD") != 0 ||
+        strcmp(st3_doc_channel_label(255), "(--)") != 0) {
+        fprintf(stderr, "channel_label mismatch\n");
+        rc = 1;
+    }
+
+    if (doc.channels[0] != 0 || doc.channels[1] != 8 || doc.channels[2] != 1 || doc.channels[16] != 255) {
+        fprintf(stderr, "default interleaved channels mismatch\n");
+        rc = 1;
+    }
+
+    doc.flags = 8u | 16u | 64u;
+    doc.ultraclick = 24u;
+    doc.master_vol = 0x80u | 0x45u;
+    doc.channels[4] = 16u; /* A1 */
+    doc.channels[5] = 255u;
+    doc.has_default_pan = true;
+    doc.default_pan[0] = 0x20u | 0x03u;
+    doc.default_pan[1] = 0x20u | 0x0Cu;
+
+    if (st3_doc_set_header(&doc) != 0 || st3_doc_write_back(&doc) != 0) {
+        fprintf(stderr, "set_header/write_back failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    st3_doc_t d2;
+    if (st3_doc_load_mem(&d2, doc.data, doc.len, "hdr.s3m") != 0) {
+        fprintf(stderr, "reload hdr.s3m failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (d2.flags != (8u | 16u | 64u) ||
+        d2.ultraclick != 24u ||
+        d2.master_vol != (0x80u | 0x45u) ||
+        d2.channels[4] != 16u ||
+        d2.channels[5] != 255u ||
+        !d2.has_default_pan ||
+        d2.default_pan[0] != 0x23u ||
+        d2.default_pan[1] != 0x2Cu) {
+        fprintf(stderr, "header opts/channels roundtrip mismatch\n");
+        rc = 1;
+    }
+    st3_doc_free(&d2);
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_encode_decode_empty() != 0) return 1;
     if (test_cell_sentinels_roundtrip() != 0) return 1;
@@ -780,6 +840,7 @@ int main(void) {
     if (test_instrument_sample_and_adlib() != 0) return 1;
     if (test_clear_and_delete_instrument() != 0) return 1;
     if (test_save_file_in_place_path() != 0) return 1;
+    if (test_header_opts_and_channels() != 0) return 1;
     printf("ok\n");
     return 0;
 }

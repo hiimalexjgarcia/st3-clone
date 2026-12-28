@@ -34,10 +34,14 @@ static int parse_header(st3_doc_t *doc) {
     doc->ord_num = ord_num;
     doc->ins_num = ins_num;
     doc->pat_num = pat_num;
+    doc->flags = rd16(d + 0x26);
+    doc->cwtv = rd16(d + 0x28);
     doc->global_vol = d[0x30];
     doc->init_speed = d[0x31];
     doc->init_tempo = d[0x32];
     doc->master_vol = d[0x33];
+    doc->ultraclick = d[0x34];
+    memcpy(doc->channels, d + 0x40, 32);
     memset(doc->orders, 0xFF, sizeof(doc->orders));
     memset(doc->ins_ptr, 0, sizeof(doc->ins_ptr));
     memset(doc->pat_ptr, 0, sizeof(doc->pat_ptr));
@@ -127,7 +131,10 @@ int st3_doc_new_empty(st3_doc_t *doc) {
     buf[0x33] = 0x30;          /* mastermul */
     buf[0x34] = 16;            /* ultraclick */
     buf[0x35] = 0;             /* defaultpan252 */
-    for (int i = 0; i < 16; i++) buf[0x40 + i] = (uint8_t)i;
+    for (int i = 0; i < 8; i++) {
+        buf[0x40 + i * 2] = (uint8_t)i;             /* L1..L8 */
+        buf[0x40 + i * 2 + 1] = (uint8_t)(8 + i);   /* R1..R8 */
+    }
     for (int i = 16; i < 32; i++) buf[0x40 + i] = 255;
     buf[0x60] = 0;
     buf[0x61] = 255;
@@ -327,11 +334,14 @@ int st3_doc_write_back(st3_doc_t *doc) {
     wr16(hdr + 0x20, doc->ord_num);
     wr16(hdr + 0x22, doc->ins_num);
     wr16(hdr + 0x24, doc->pat_num);
+    wr16(hdr + 0x26, doc->flags);
     hdr[0x30] = doc->global_vol;
     hdr[0x31] = doc->init_speed;
     hdr[0x32] = doc->init_tempo;
     hdr[0x33] = doc->master_vol;
+    hdr[0x34] = doc->ultraclick;
     hdr[0x35] = doc->has_default_pan ? 252u : 0u;
+    memcpy(hdr + 0x40, doc->channels, 32);
     for (uint16_t i = 0; i < doc->ord_num; i++) hdr[0x60u + i] = doc->orders[i];
     if (doc->has_default_pan) memcpy(hdr + pan_off, doc->default_pan, 32);
 
@@ -854,10 +864,24 @@ int st3_doc_set_header(st3_doc_t *doc) {
     if (!doc || !doc->data || doc->len < 0x60) return -1;
     memset(doc->data, 0, 28);
     for (size_t i = 0; i < 28 && doc->name[i] != '\0'; i++) doc->data[i] = (uint8_t)doc->name[i];
+    wr16(doc->data + 0x26, doc->flags);
     doc->data[0x30] = doc->global_vol;
     doc->data[0x31] = doc->init_speed;
     doc->data[0x32] = doc->init_tempo;
     doc->data[0x33] = doc->master_vol;
+    doc->data[0x34] = doc->ultraclick;
+    memcpy(doc->data + 0x40, doc->channels, 32);
     doc->dirty = true;
     return 0;
+}
+
+const char *st3_doc_channel_label(uint8_t ch_setting) {
+    static const char *const LABELS[30] = {
+        "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8",
+        "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8",
+        "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9",
+        "BD", "SD", "TM", "CY", "HH",
+    };
+    if (ch_setting >= 128u || ch_setting >= 30u) return "(--)";
+    return LABELS[ch_setting];
 }

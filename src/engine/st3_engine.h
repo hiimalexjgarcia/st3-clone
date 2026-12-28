@@ -19,6 +19,10 @@ typedef struct st3_engine_state {
     int speed;
     int tempo;
     int global_volume;
+    int master_vol;
+    bool stereo;
+    uint16_t flags;
+    int ultraclick;
     int pcm_voices;
     int opl_voices;
     int soundcard;
@@ -38,6 +42,8 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len);
 int st3_engine_patch_pattern(int pat, const uint8_t *packed, size_t packed_len);
 int st3_engine_patch_orders(const uint8_t *orders, uint16_t ord_num);
 int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t global_vol, const char *name);
+int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ultraclick);
+int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, const uint8_t default_pan[32]);
 int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
                                     uint32_t lbeg, uint32_t lend, uint8_t flags, const char *name);
 int st3_engine_patch_instrument_adlib(int ins1, uint8_t vol, uint32_t c2spd,

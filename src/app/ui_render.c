@@ -317,6 +317,7 @@ static void draw_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, cons
     if (start > ordn - 32) start = ordn - 32;
     if (start < 0) start = 0;
 
+    /* Zone 0: 32-row decimal Order List */
     ui_draw_well(r, 6, 16, 4, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
     for (int i = 0; i < 32; i++) {
         int o = start + i;
@@ -327,52 +328,164 @@ static void draw_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, cons
             continue;
         }
         uint8_t v = doc->orders[o];
-        char ob[8];
+        char ob[16];
         if (v == 255) snprintf(ob, sizeof(ob), " -- ");
         else if (v == 254) snprintf(ob, sizeof(ob), " ++ ");
-        else snprintf(ob, sizeof(ob), " %02X ", v);
+        else if (v < 100) snprintf(ob, sizeof(ob), " %02u ", (unsigned)v);
+        else snprintf(ob, sizeof(ob), " %02X ", (unsigned)v);
         bool is_cur = (o == ui->ord_row);
         bool is_play = (o == st->order);
-        SDL_Color fg = is_cur ? PAL.field_fg : (is_play ? PAL.well_hi : PAL.well_fg);
-        SDL_Color bg = is_cur ? PAL.field_bg : (is_play ? PAL.play_bg : PAL.well_bg);
+        bool focused = (ui->f1_zone == F1_ZONE_ORDERS);
+        SDL_Color fg = (is_cur && focused) ? PAL.field_fg : (is_play ? PAL.well_hi : PAL.well_fg);
+        SDL_Color bg = (is_cur && focused) ? PAL.field_bg
+                     : is_cur              ? PAL.cur_bg
+                     : is_play             ? PAL.play_bg
+                                           : PAL.well_bg;
         ui_draw_text_n(r, 6, 16 + i, 4, fg, bg, ob);
-        if (is_play) {
-            ui_draw_char(r, 11, 16 + i, (unsigned char)UI_GLYPH_ARROW_L, PAL.panel_fg, PAL.panel);
+    }
+
+    /* Zone 1: 32 Channels (01..16, 17..32) & Default Pan */
+    ui_draw_well(r, 15, 16, 8, 16, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 28, 16, 8, 16, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    for (int ch = 0; ch < 32; ch++) {
+        int col_idx = (ch < 16) ? 0 : 1;
+        int row = (ch < 16) ? ch : (ch - 16);
+        int num_x = col_idx ? 25 : 12;
+        int well_x = col_idx ? 28 : 15;
+        int y = 16 + row;
+        snprintf(line, sizeof(line), "%02d", ch + 1);
+        ui_draw_text(r, num_x, y,
+                     (ui->f1_zone == F1_ZONE_CHANNELS && ch == ui->f1_ch_row) ? PAL.bevel_hi : PAL.panel_fg,
+                     PAL.panel, line);
+        const char *lbl = doc ? st3_doc_channel_label(doc->channels[ch]) : "(--)";
+        char pchar = '.';
+        if (doc && doc->has_default_pan && (doc->default_pan[ch] & 0x20u)) {
+            static const char HEX[] = "0123456789ABCDEF";
+            pchar = HEX[doc->default_pan[ch] & 0x0Fu];
         }
+        bool is_sel = (ui->f1_zone == F1_ZONE_CHANNELS && ch == ui->f1_ch_row);
+        bool sel_map = is_sel && !ui->f1_ch_pan;
+        bool sel_pan = is_sel && ui->f1_ch_pan;
+        char lbl_buf[8];
+        snprintf(lbl_buf, sizeof(lbl_buf), "%-4s", lbl);
+        ui_draw_char(r, well_x, y, ' ', PAL.well_fg, PAL.well_bg);
+        ui_draw_text_n(r, well_x + 1, y, 4,
+                       sel_map ? PAL.field_fg : ((doc && doc->channels[ch] < 128u) ? PAL.well_fg : PAL.panel_dim),
+                       sel_map ? PAL.field_bg : PAL.well_bg,
+                       lbl_buf);
+        ui_draw_char(r, well_x + 5, y, ' ', PAL.well_fg, PAL.well_bg);
+        ui_draw_char(r, well_x + 6, y, (unsigned char)pchar,
+                     sel_pan ? PAL.field_fg : ((pchar != '.') ? PAL.well_hi : PAL.well_fg),
+                     sel_pan ? PAL.field_bg : PAL.well_bg);
+        ui_draw_char(r, well_x + 7, y, ' ', PAL.well_fg, PAL.well_bg);
     }
 
-    ui_draw_text(r, 15, 15, PAL.panel_fg, PAL.panel, "Global Variables & Module Summary");
-    ui_draw_well(r, 15, 17, 61, 17, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
-    if (doc) {
-        snprintf(line, sizeof(line), "Song Name   : %.28s", doc->name);
-        ui_draw_text_n(r, 17, 19, 57, PAL.well_hi, PAL.well_bg, line);
-        snprintf(line, sizeof(line), "Orders      : %3d   Patterns: %3d   Instruments: %3d",
-                 doc->ord_num, doc->pat_num, doc->ins_num);
-        ui_draw_text_n(r, 17, 21, 57, PAL.well_fg, PAL.well_bg, line);
-        snprintf(line, sizeof(line), "Init Speed  : %3d   (S=inc / s=dec)", doc->init_speed);
-        ui_draw_text_n(r, 17, 23, 57, PAL.well_fg, PAL.well_bg, line);
-        snprintf(line, sizeof(line), "Init Tempo  : %3d   (hex %02X, T=inc / t=dec)",
-                 doc->init_tempo, doc->init_tempo);
-        ui_draw_text_n(r, 17, 24, 57, PAL.well_fg, PAL.well_bg, line);
-        snprintf(line, sizeof(line), "Global Vol  :  %02X   (%2d/64, G=inc / g=dec)",
-                 doc->global_vol, doc->global_vol);
-        ui_draw_text_n(r, 17, 25, 57, PAL.well_fg, PAL.well_bg, line);
-        snprintf(line, sizeof(line), "Editing Ord : %03d   (hex nibbles, Enter opens pat)", ui->ord_row);
-        ui_draw_text_n(r, 17, 27, 57, PAL.well_hi, PAL.well_bg, line);
-        ui_draw_text_n(r, 17, 29, 57, PAL.well_fg, PAL.well_bg,
-                       "Ins/Del order slot   Ctrl+Shift+N edit song name");
-        ui_draw_text_n(r, 17, 30, 57, PAL.well_fg, PAL.well_bg,
-                       "Ctrl+S save   Ctrl+W Save As   Ctrl+E Export WAV");
-        ui_draw_text_n(r, 17, 32, 57, PAL.well_fg, PAL.well_bg,
-                       "(32-ch mapping/pan & full Init/Cur table: Phase 7a)");
+    /* Zone 2: Global Variables (Init & Current) */
+    static const char *const VAR_LABELS[10] = {
+        "Tempo",
+        "Speed",
+        "GlobalVol (00..40)",
+        "MasterVol (10..7F)",
+        "Vol0 Optimizations",
+        "Force Amiga Limits",
+        "Fast volumeslides",
+        "MOD edit mode",
+        "UltraClick-removal",
+        "Enable Stereo",
+    };
+    ui_draw_text(r, 62, 15, PAL.panel_fg, PAL.panel, "Init");
+    ui_draw_text(r, 69, 15, PAL.panel_fg, PAL.panel, "Current");
+    ui_draw_well(r, 62, 17, 5, 10, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 69, 17, 5, 10, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+
+    int uc_init = (doc && (doc->ultraclick == 16 || doc->ultraclick == 24 || doc->ultraclick == 32))
+                ? (int)doc->ultraclick : 16;
+    int uc_cur = (st->ultraclick == 16 || st->ultraclick == 24 || st->ultraclick == 32)
+               ? st->ultraclick : 16;
+    int cur_tempo = (st->playing && st->tempo > 0) ? st->tempo
+                  : (doc && doc->init_tempo > 0) ? doc->init_tempo : st->tempo;
+    int cur_speed = (st->playing && st->speed > 0) ? st->speed
+                  : (doc && doc->init_speed > 0) ? doc->init_speed : st->speed;
+    int cur_gvol = (st->playing || st->global_volume > 0) ? st->global_volume
+                 : (doc ? doc->global_vol : 0);
+    int cur_mvol = (st->master_vol > 0) ? st->master_vol
+                 : (doc ? (int)(doc->master_vol & 0x7Fu) : 0);
+
+    for (int i = 0; i < 10; i++) {
+        int y = 17 + i;
+        snprintf(line, sizeof(line), "%20s", VAR_LABELS[i]);
+        ui_draw_text_n(r, 41, y, 20, PAL.panel_fg, PAL.panel, line);
+
+        char ib[16], cb[16];
+        switch (i) {
+        case 0:
+            snprintf(ib, sizeof(ib), " %02X  ", doc ? (unsigned)(doc->init_tempo & 0xFFu) : 0u);
+            snprintf(cb, sizeof(cb), " %02X  ", (unsigned)(cur_tempo & 0xFF));
+            break;
+        case 1:
+            snprintf(ib, sizeof(ib), " %02u  ", doc ? (unsigned)(doc->init_speed % 100u) : 0u);
+            snprintf(cb, sizeof(cb), " %02d  ", cur_speed >= 0 ? (cur_speed % 100) : 0);
+            break;
+        case 2:
+            snprintf(ib, sizeof(ib), " %02X  ", doc ? (unsigned)(doc->global_vol & 0x7Fu) : 0u);
+            snprintf(cb, sizeof(cb), " %02X  ", (unsigned)(cur_gvol & 0x7F));
+            break;
+        case 3:
+            snprintf(ib, sizeof(ib), " %02X  ", doc ? (unsigned)(doc->master_vol & 0x7Fu) : 0u);
+            snprintf(cb, sizeof(cb), " %02X  ", (unsigned)(cur_mvol & 0x7F));
+            break;
+        case 4:
+            snprintf(ib, sizeof(ib), "%s", (doc && (doc->flags & 8u)) ? " on  " : " --  ");
+            snprintf(cb, sizeof(cb), "%s", (st->flags & 8u) ? " on  " : " --  ");
+            break;
+        case 5:
+            snprintf(ib, sizeof(ib), "%s", (doc && (doc->flags & 16u)) ? " on  " : " --  ");
+            snprintf(cb, sizeof(cb), "%s", (st->flags & 16u) ? " on  " : " --  ");
+            break;
+        case 6:
+            snprintf(ib, sizeof(ib), "%s", (doc && (doc->flags & 64u)) ? " on  " : " --  ");
+            snprintf(cb, sizeof(cb), "%s", (st->flags & 64u) ? " on  " : " --  ");
+            break;
+        case 7:
+            snprintf(ib, sizeof(ib), "%s", ui->mod_edit_mode ? " on  " : " --  ");
+            snprintf(cb, sizeof(cb), "%s", ui->mod_edit_mode ? " on  " : " --  ");
+            break;
+        case 8:
+            snprintf(ib, sizeof(ib), " %2d  ", uc_init / 2);
+            snprintf(cb, sizeof(cb), " %2d  ", uc_cur / 2);
+            break;
+        case 9:
+            snprintf(ib, sizeof(ib), "%s", (doc && (doc->master_vol & 0x80u)) ? " on  " : " --  ");
+            snprintf(cb, sizeof(cb), "%s",
+                     (st->playing ? st->stereo : (doc && (doc->master_vol & 0x80u))) ? " on  " : " --  ");
+            break;
+        default:
+            ib[0] = cb[0] = '\0';
+            break;
+        }
+        bool active_var = (ui->f1_zone == F1_ZONE_GLOBALS && ui->f1_var_row == i);
+        ui_draw_text_n(r, 62, y, 5, active_var ? PAL.field_fg : PAL.well_fg,
+                       active_var ? PAL.field_bg : PAL.well_bg, ib);
+        ui_draw_text_n(r, 69, y, 5, PAL.well_hi, PAL.well_bg, cb);
     }
 
-    ui_draw_text(r, 15, 36, PAL.panel_fg, PAL.panel, "Quick Keys:");
-    ui_draw_text(r, 15, 38, PAL.bevel_hi, PAL.panel, "Up/Down/PgUp/PgDn  Move order cursor");
-    ui_draw_text(r, 15, 39, PAL.bevel_hi, PAL.panel, "0-9 / A-F          Edit pattern order (hex)");
-    ui_draw_text(r, 15, 40, PAL.bevel_hi, PAL.panel, "Enter              Open pattern at cursor in F2");
-    ui_draw_text(r, 15, 41, PAL.bevel_hi, PAL.panel, "Ins / Del          Insert / delete order entry");
-    ui_draw_text(r, 15, 42, PAL.bevel_hi, PAL.panel, "S/s  T/t  G/g      Speed / Tempo / Global Vol");
+    /* Zone 3: Inline Song Name Box */
+    bool song_sel = (ui->f1_zone == F1_ZONE_SONG);
+    ui_draw_text(r, 12, 34, song_sel ? PAL.bevel_hi : PAL.panel_fg, PAL.panel, "Song");
+    ui_draw_well(r, 17, 34, 29, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    snprintf(line, sizeof(line), "%-28.28s", doc ? doc->name : "");
+    ui_draw_text_n(r, 17, 34, 29, song_sel ? PAL.field_fg : PAL.well_hi,
+                   song_sel ? PAL.field_bg : PAL.well_bg, line);
+
+    /* Compact F1 key legend */
+    ui_draw_text(r, 15, 38, PAL.panel_fg, PAL.panel, "F1 Keys:");
+    ui_draw_text(r, 15, 39, PAL.bevel_hi, PAL.panel, "Tab / Shift+Tab    Switch zone (Orders/Channels/Globals/Song)");
+    ui_draw_text(r, 15, 40, PAL.bevel_hi, PAL.panel, "Orders: 0-9 dec    Enter/G open pat   +/- (++/--)   Ins/Del");
+    ui_draw_text(r, 15, 41, PAL.bevel_hi, PAL.panel, "Channels: +/- map  0-F pan            Del/. clear");
+    ui_draw_text(r, 15, 42, PAL.bevel_hi, PAL.panel, "Globals: +/- val   0-F hex (rows 0-3) Enter/Space toggle");
+    ui_draw_text(r, 15, 43, PAL.bevel_hi, PAL.panel, "Song: Enter rename (or Ctrl+Shift+N from any screen)");
+    ui_draw_text(r, 15, 44, PAL.bevel_hi, PAL.panel, "S/s spd  T/t tmp   (in Orders)        Ctrl+Z/Y undo/redo");
+    ui_draw_text(r, 2, 48, PAL.panel_dim, PAL.panel, "Tab zone  Arrows move  Enter/G jump  +/- edit  S/s spd T/t tmp");
 }
 
 static unsigned char cell_display_char(char ch) {
@@ -398,7 +511,9 @@ static void draw_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, con
         int cx = 5 + cidx * 14;
         if (ch >= 32) break;
         bool muted = (st->mute_mask & (1u << ch)) != 0;
-        snprintf(line, sizeof(line), " %02d: Ch%02d%c   ", ch + 1, ch + 1, muted ? '*' : ' ');
+        snprintf(line, sizeof(line), " %02d: %-4s%c   ", ch + 1,
+                 st3_doc_channel_label(doc ? doc->channels[ch] : 255u),
+                 muted ? '*' : ' ');
         ui_draw_text_n(r, cx, 15, 13, muted ? PAL.panel_dim : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
     }
 

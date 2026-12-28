@@ -682,6 +682,33 @@ int main(int argc, char **argv) {
             st3_doc_free(&doc); return 1;
         }
 
+        /* Live header options & channel/pan patching */
+        if (check(st3_engine_patch_header_opts(0x80u | 0x42u, 8u | 16u | 64u, 24u) == 0, "patch header opts ok")) {
+            st3_doc_free(&doc); return 1;
+        }
+        st3_engine_get_state(&st);
+        if (check(st.master_vol == 0x42 && st.stereo && st.flags == (8u | 16u | 64u) && st.ultraclick == 24,
+                  "patched header opts reflected in state")) {
+            st3_doc_free(&doc); return 1;
+        }
+        if (check(st3_engine_patch_header_opts(0x30u, 0u, 32u) == 0, "patch header opts mono ok")) {
+            st3_doc_free(&doc); return 1;
+        }
+        st3_engine_get_state(&st);
+        if (check(st.master_vol == 0x30 && !st.stereo && st.flags == 0u && st.ultraclick == 32,
+                  "patched header opts mono reflected in state")) {
+            st3_doc_free(&doc); return 1;
+        }
+        uint8_t ch_map[32];
+        uint8_t ch_pan[32];
+        memset(ch_map, 255, sizeof(ch_map));
+        memset(ch_pan, 0, sizeof(ch_pan));
+        ch_map[0] = 0; ch_map[1] = 8; ch_map[2] = 16;
+        ch_pan[0] = 0x23u; ch_pan[1] = 0x2Cu;
+        if (check(st3_engine_patch_channels(ch_map, true, ch_pan) == 0, "patch channels ok")) {
+            st3_doc_free(&doc); return 1;
+        }
+
         /* Soundcard preference & reinit preserving mute_mask */
         st3_engine_set_soundcard(-1);
         if (check(st3_engine_soundcard_pref() == -1, "soundcard_pref auto")) {

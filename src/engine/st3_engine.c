@@ -5,9 +5,11 @@
 #include <string.h>
 
 #include "dig.h"
+#include "dig_gus.h"
 #include "digcmd.h"
 #include "digdata.h"
 #include "digread.h"
+#include "mixer/sbpro.h"
 #include "st3_mixer_hooks.h"
 #include <SDL2/SDL.h>
 
@@ -226,6 +228,80 @@ int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t glo
         if (song._zchn[i].achannelused) {
             if (i >= 16 && i <= 24) song._zchn[i].addherzretrigvol = 1;
             setvol(&song._zchn[i]);
+        }
+    }
+    updateregs();
+    unlockMixer();
+    return 0;
+}
+
+int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ultraclick) {
+    if (!g_initialized || !g_module_loaded) return -1;
+    lockMixer();
+    if (!g_module_loaded) {
+        unlockMixer();
+        return -1;
+    }
+    song.header.mastermul = master_vol;
+    bool stereo = (master_vol & 0x80u) != 0;
+    song.stereomode = stereo;
+    uint8_t mm = master_vol & 0x7Fu;
+    if (mm < 16u) mm = 16u;
+    if (stereo) {
+        uint16_t smm = (uint16_t)(((uint16_t)mm * 11u) >> 3);
+        smm = (smm > 2u) ? (uint16_t)(smm - 2u) : 0u;
+        if (smm > 127u) smm = 127u;
+        audio.mastermul = (uint8_t)smm;
+    } else {
+        audio.mastermul = mm;
+    }
+    if (audio.soundcardtype == SOUNDCARD_SBPRO) {
+        SBPro_Init(audio.outputFreq, stereo ? 210u : 233u);
+    } else if (audio.soundcardtype == SOUNDCARD_GUS) {
+        gcmd_setstereo();
+    }
+
+    song.header.flags = flags;
+    song.masterflags = flags;
+    song.fastvolslide = !!(flags & 64u);
+    song.oldstvib = !!(flags & 1u);
+    if (flags & 16u) {
+        song.amigalimits = true;
+        song.aspdmin = 453;
+        song.aspdmax = 3424;
+    } else {
+        song.amigalimits = false;
+        song.aspdmin = 64;
+        song.aspdmax = 32767;
+    }
+    if (ultraclick == 16u || ultraclick == 24u || ultraclick == 32u) {
+        song.header.ultraclick = ultraclick;
+    }
+    updateregs();
+    unlockMixer();
+    return 0;
+}
+
+int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, const uint8_t default_pan[32]) {
+    if (!g_initialized || !g_module_loaded || !channels) return -1;
+    lockMixer();
+    if (!g_module_loaded) {
+        unlockMixer();
+        return -1;
+    }
+    memcpy(g_saved_channels, channels, 32);
+    apply_mute_mask_locked();
+    song.header.defaultpan252 = has_default_pan ? 252u : 0u;
+    if (has_default_pan && default_pan) {
+        memcpy(song.defaultpan, default_pan, 32);
+    } else {
+        memset(song.defaultpan, 0, 32);
+    }
+    for (int i = 0; i < 32; i++) {
+        if (has_default_pan && default_pan && (default_pan[i] & 0x20u)) {
+            song._zchn[i].apanpos = (uint8_t)(0xF0u | (default_pan[i] & 0x0Fu));
+        } else {
+            song._zchn[i].apanpos = 0;
         }
     }
     updateregs();
@@ -783,6 +859,10 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     out->speed = song.musicmax ? song.musicmax : song.header.initspeed;
     out->tempo = current_tempo();
     out->global_volume = song.globalvol;
+    out->master_vol = (int)(song.header.mastermul & 0x7Fu);
+    out->stereo = song.stereomode;
+    out->flags = song.masterflags;
+    out->ultraclick = (int)song.header.ultraclick;
     out->pcm_voices = activePCMVoices();
     out->opl_voices = activeAdLibVoices();
     snprintf(out->module_name, sizeof(out->module_name), "%s", song.header.name);

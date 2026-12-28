@@ -19,6 +19,12 @@
 #define UI_PAGE_SETUP 7
 #define UI_PAGE_COUNT 8
 
+#define F1_ZONE_ORDERS   0
+#define F1_ZONE_CHANNELS 1
+#define F1_ZONE_GLOBALS  2
+#define F1_ZONE_SONG     3
+#define F1_ZONE_COUNT    4
+
 typedef struct {
     const char *name;
     const char *key;
@@ -39,6 +45,11 @@ typedef struct {
     int cur_pat, cur_row, cur_ch, cur_field; /* F2: field 0=note 1=ins 2=vol 3=cmd 4=info */
     int top_row;
     int ord_row; /* F1 order list cursor */
+    int f1_zone;
+    int f1_ch_row;
+    bool f1_ch_pan;
+    int f1_var_row;
+    bool mod_edit_mode;
     int ins_row; /* F3 instrument list cursor */
     int cur_ins; /* 1-based active instrument for F2 auto-fill / F4 target */
     int ins_field; /* F3 editor field */

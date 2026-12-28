@@ -35,6 +35,11 @@ void ui_reset_for_module(ui_t *ui) {
     ui->cur_field = 0;
     ui->top_row = 0;
     ui->ord_row = 0;
+    ui->f1_zone = F1_ZONE_ORDERS;
+    ui->f1_ch_row = 0;
+    ui->f1_ch_pan = false;
+    ui->f1_var_row = 0;
+    ui->mod_edit_mode = false;
     ui->ins_row = 0;
     ui->cur_ins = 1;
     ui->ins_field = 0;

@@ -57,6 +57,12 @@ typedef struct {
     int patch_glob_calls;
     uint8_t last_glob_speed, last_glob_tempo, last_glob_vol;
     char last_glob_name[29];
+    int patch_hdr_calls;
+    uint8_t last_hdr_mvol, last_hdr_uc;
+    uint16_t last_hdr_flags;
+    int patch_ch_calls;
+    bool last_ch_has_pan;
+    uint8_t last_ch_map[32], last_ch_pan[32];
     int patch_pcm_calls, patch_adlib_calls, last_patch_ins;
     uint8_t last_adlib[12];
 
@@ -228,6 +234,25 @@ int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t glo
         if (n > 28u) n = 28u;
         memcpy(g_mock.last_glob_name, name, n);
     }
+    return 0;
+}
+int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ultraclick) {
+    g_mock.patch_hdr_calls++;
+    g_mock.last_hdr_mvol = master_vol;
+    g_mock.last_hdr_flags = flags;
+    g_mock.last_hdr_uc = ultraclick;
+    g_mock.state.master_vol = (int)(master_vol & 0x7Fu);
+    g_mock.state.stereo = (master_vol & 0x80u) != 0;
+    g_mock.state.flags = flags;
+    g_mock.state.ultraclick = (int)ultraclick;
+    return 0;
+}
+int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, const uint8_t default_pan[32]) {
+    g_mock.patch_ch_calls++;
+    g_mock.last_ch_has_pan = has_default_pan;
+    if (channels) memcpy(g_mock.last_ch_map, channels, 32);
+    if (has_default_pan && default_pan) memcpy(g_mock.last_ch_pan, default_pan, 32);
+    else memset(g_mock.last_ch_pan, 0, 32);
     return 0;
 }
 int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
@@ -539,32 +564,76 @@ static int test_orders_globals_and_prompt(void) {
     send_key(&h, SDLK_INSERT, KMOD_NONE);
     if (check(h.doc.ord_num == 3 && g_mock.patch_ord_calls == 1 && g_mock.load_mem_calls == 0, "F1 Ins live patches order")) rc = 1;
 
+    /* Zone 0: decimal entry (0..9), +/- (++/--), Del */
     h.ui.ord_row = 0;
     h.ui.hex_high = true;
+    send_key(&h, SDLK_1, KMOD_NONE);
+    send_key(&h, SDLK_2, KMOD_NONE);
+    if (check(h.doc.orders[0] == 12 && g_mock.patch_ord_calls >= 2, "F1 decimal order entry -> 12")) rc = 1;
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    if (check(h.doc.orders[0] == 255, "F1 - sets -- (255)")) rc = 1;
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    if (check(h.doc.orders[0] == 254, "F1 + sets ++ (254)")) rc = 1;
     send_key(&h, SDLK_0, KMOD_NONE);
     send_key(&h, SDLK_0, KMOD_NONE);
     send_key(&h, SDLK_DELETE, KMOD_NONE);
-    if (check(h.doc.ord_num == 2 && g_mock.patch_ord_calls >= 2, "F1 Del live patches order")) rc = 1;
+    if (check(h.doc.ord_num == 2 && g_mock.patch_ord_calls >= 3, "F1 Del live patches order")) rc = 1;
 
+    /* Zone 0 quick speed/tempo shortcuts */
     send_key(&h, SDLK_s, KMOD_SHIFT);
     if (check(h.doc.init_speed == 7 && g_mock.patch_glob_calls == 1 && g_mock.last_glob_speed == 7, "F1 Shift+S speed+")) rc = 1;
     send_key(&h, SDLK_t, KMOD_NONE);
     if (check(h.doc.init_tempo == 124 && g_mock.last_glob_tempo == 124, "F1 t tempo-")) rc = 1;
-    send_key(&h, SDLK_g, KMOD_NONE);
-    if (check(h.doc.global_vol == 63 && g_mock.last_glob_vol == 63, "F1 g gvol-")) rc = 1;
 
-    /* Ctrl+Z / Ctrl+Y on global edit live-patches globals */
+    /* Tab -> Zone 1 (Channels & Default Pan) */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f1_zone == F1_ZONE_CHANNELS && !h.ui.f1_ch_pan, "Tab -> F1 Channels zone")) rc = 1;
+    send_key(&h, SDLK_PLUS, KMOD_NONE); /* L1(0) -> L2(1) */
+    if (check(h.doc.channels[0] == 1 && g_mock.patch_ch_calls == 1 && g_mock.load_mem_calls == 0, "F1 channel map live patch")) rc = 1;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* pan digit */
+    send_key(&h, SDLK_c, KMOD_NONE);
+    if (check(h.ui.f1_ch_pan && h.doc.has_default_pan && h.doc.default_pan[0] == 0x2Cu && g_mock.patch_ch_calls == 2,
+              "F1 default pan hex live patch")) rc = 1;
+
+    /* Tab -> Zone 2 (Global Variables) */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f1_zone == F1_ZONE_GLOBALS && h.ui.f1_var_row == 0, "Tab -> F1 Globals zone")) rc = 1;
+    h.ui.f1_var_row = 2; /* GlobalVol */
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    if (check(h.doc.global_vol == 63 && g_mock.last_glob_vol == 63, "F1 Globals gvol-")) rc = 1;
     int prev_g = g_mock.patch_glob_calls;
     send_key(&h, SDLK_z, KMOD_CTRL);
     if (check(h.doc.global_vol == 64 && g_mock.patch_glob_calls == prev_g + 1 && g_mock.load_mem_calls == 0,
               "Ctrl+Z global live patch")) rc = 1;
 
-    /* Song name prompt respects input_skip_text on opening frame */
-    send_key_no_end(&h, SDLK_n, KMOD_CTRL | KMOD_SHIFT);
+    h.ui.f1_var_row = 3; /* MasterVol */
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    if (check((h.doc.master_vol & 0x7Fu) == 0x31u && g_mock.patch_hdr_calls == 1, "F1 MasterVol live patch")) rc = 1;
+    h.ui.f1_var_row = 4; /* Vol0 */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    if (check((h.doc.flags & 8u) != 0 && g_mock.patch_hdr_calls == 2, "F1 Space toggles Vol0")) rc = 1;
+    h.ui.f1_var_row = 5; /* Force Amiga Limits */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check((h.doc.flags & 16u) != 0, "F1 Enter toggles Amiga limits")) rc = 1;
+    h.ui.f1_var_row = 7; /* MOD edit mode */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    if (check(h.ui.mod_edit_mode, "F1 Space toggles mod_edit_mode")) rc = 1;
+    h.ui.f1_var_row = 8; /* UltraClick 16 -> 24 (reloads) */
+    int loads_before_uc = g_mock.load_mem_calls;
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    if (check(h.doc.ultraclick == 24 && g_mock.load_mem_calls == loads_before_uc + 1, "F1 UltraClick cycles + reloads")) rc = 1;
+    h.ui.f1_var_row = 9; /* Enable Stereo */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    if (check((h.doc.master_vol & 0x80u) != 0, "F1 Space toggles stereo")) rc = 1;
+
+    /* Tab -> Zone 3 (Inline Song Name Box) */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f1_zone == F1_ZONE_SONG, "Tab -> F1 Song zone")) rc = 1;
+    send_key_no_end(&h, SDLK_RETURN, KMOD_NONE);
     send_text(&h, "X"); /* ignored while input_skip_text == true */
     ui_end_frame_events(&h.ui);
     if (check(h.ui.input_active && g_mock.start_text_calls == 1 && strcmp(h.doc.name, "Untitled") == 0,
-              "prompt opened with input_skip_text")) rc = 1;
+              "F1 Song Enter opened prompt with input_skip_text")) rc = 1;
     /* Replace prefilled name via Backspace, type new name, Enter */
     for (int i = 0; i < 16; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
     send_text(&h, "MySongZ");
@@ -574,11 +643,12 @@ static int test_orders_globals_and_prompt(void) {
               strcmp(h.doc.name, "MySong") == 0 && strcmp(g_mock.last_glob_name, "MySong") == 0,
               "song name prompt applied + patched")) rc = 1;
 
-    /* F1 Enter opens pattern editor at order's pattern */
+    /* Shift+Tab back to Orders, G opens pattern editor at order's pattern */
+    h.ui.f1_zone = F1_ZONE_ORDERS;
     h.doc.orders[0] = 0;
     h.ui.ord_row = 0;
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(h.ui.page == UI_PAGE_PATTERN && h.ui.cur_pat == 0, "F1 Enter opens F2")) rc = 1;
+    send_key(&h, SDLK_g, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_PATTERN && h.ui.cur_pat == 0, "F1 G opens F2")) rc = 1;
 
     harness_free(&h);
     return rc;

@@ -25,7 +25,9 @@ typedef struct st3_doc {
 
     char name[29];
     uint16_t ord_num, ins_num, pat_num;
-    uint8_t init_speed, init_tempo, global_vol, master_vol;
+    uint16_t flags, cwtv;
+    uint8_t init_speed, init_tempo, global_vol, master_vol, ultraclick;
+    uint8_t channels[32];
     bool has_default_pan;
     uint8_t default_pan[32];
     uint8_t orders[ST3DOC_MAX_ORDERS];
@@ -74,6 +76,7 @@ int st3_doc_set_adlib_bytes(st3_doc_t *doc, int ins1, const uint8_t d00_d0b[12])
 int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t len,
                          uint32_t c2spd, const char *name);
 int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path);
-int st3_doc_set_header(st3_doc_t *doc); /* apply name/global/speed/tempo/master to data buffer */
+int st3_doc_set_header(st3_doc_t *doc); /* apply header/globals/flags/ultraclick/channels to data buffer */
+const char *st3_doc_channel_label(uint8_t ch_setting);
 
 #endif
