@@ -482,7 +482,12 @@ int st3_doc_save_file(st3_doc_t *doc, const char *path) {
     if (!f) return -1;
     if (fwrite(doc->data, 1, doc->len, f) != doc->len) { fclose(f); return -1; }
     fclose(f);
-    snprintf(doc->path, sizeof(doc->path), "%s", path);
+    if (path != doc->path) {
+        size_t n = strlen(path);
+        if (n >= sizeof(doc->path)) n = sizeof(doc->path) - 1u;
+        memmove(doc->path, path, n);
+        doc->path[n] = '\0';
+    }
     doc->dirty = false;
     return 0;
 }
@@ -602,6 +607,46 @@ int st3_doc_set_instrument_params(st3_doc_t *doc, int ins1, uint8_t vol, uint32_
         wr32(ib + 24, lend);
         ib[31] = (uint8_t)((ib[31] & ~1u) | (flags & 1u));
     }
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_clear_instrument(st3_doc_t *doc, int ins1) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp != 0) {
+        size_t off = (size_t)pp * 16u;
+        if (off + 80u <= doc->len) {
+            memset(doc->data + off, 0, 80u);
+        }
+    }
+    if (st3_doc_write_back(doc) != 0) return -1;
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_delete_instrument(st3_doc_t *doc, int ins1) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t old_num = doc->ins_num;
+    uint16_t new_num = (uint16_t)(old_num - 1u);
+    if (ins1 - 1 < (int)new_num) {
+        memmove(doc->ins_ptr + (ins1 - 1),
+                doc->ins_ptr + ins1,
+                (size_t)(new_num - (uint16_t)(ins1 - 1)) * sizeof(uint16_t));
+    }
+    doc->ins_ptr[new_num] = 0;
+    doc->ins_num = new_num;
+
+    if (doc->patterns) {
+        size_t total_cells = (size_t)doc->pat_num * 64u * 32u;
+        uint8_t del_id = (uint8_t)ins1;
+        for (size_t i = 0; i < total_cells; i++) {
+            uint8_t ci = doc->patterns[i].ins;
+            if (ci == del_id) doc->patterns[i].ins = 0;
+            else if (ci > del_id) doc->patterns[i].ins = (uint8_t)(ci - 1u);
+        }
+    }
+    if (st3_doc_write_back(doc) != 0) return -1;
     doc->dirty = true;
     return 0;
 }

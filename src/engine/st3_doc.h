@@ -67,6 +67,8 @@ int st3_doc_add_instrument(st3_doc_t *doc, const char *name);
 int st3_doc_get_instrument(const st3_doc_t *doc, int ins1, st3_ins_info_t *out);
 int st3_doc_set_instrument_params(st3_doc_t *doc, int ins1, uint8_t vol, uint32_t c2spd,
                                   uint32_t lbeg, uint32_t lend, uint8_t flags);
+int st3_doc_clear_instrument(st3_doc_t *doc, int ins1);
+int st3_doc_delete_instrument(st3_doc_t *doc, int ins1);
 int st3_doc_init_adlib(st3_doc_t *doc, int ins1, const char *name);
 int st3_doc_set_adlib_bytes(st3_doc_t *doc, int ins1, const uint8_t d00_d0b[12]);
 int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t len,

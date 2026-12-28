@@ -641,6 +641,133 @@ static int test_instrument_sample_and_adlib(void) {
     return rc;
 }
 
+static int test_clear_and_delete_instrument(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    int rc = 0;
+
+    uint8_t pcm[32];
+    memset(pcm, 0xA0, sizeof(pcm));
+    if (st3_doc_load_pcm_mem(&doc, 1, pcm, sizeof(pcm), 8363u, "InsOne") != 0 ||
+        st3_doc_init_adlib(&doc, 2, "InsTwo") != 0 ||
+        st3_doc_load_pcm_mem(&doc, 3, pcm, sizeof(pcm), 11025u, "InsThree") != 0) {
+        fprintf(stderr, "clear/del setup failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    st3_doc_cell(&doc, 0, 0, 0)->ins = 1;
+    st3_doc_cell(&doc, 0, 1, 0)->ins = 2;
+    st3_doc_cell(&doc, 0, 2, 0)->ins = 3;
+
+    /* Clear slot 1: keeps ins_num == 3 and slots 2..3 intact */
+    if (st3_doc_clear_instrument(&doc, 1) != 0) {
+        fprintf(stderr, "clear_instrument failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    st3_ins_info_t info;
+    if (doc.ins_num != 3 ||
+        st3_doc_get_instrument(&doc, 1, &info) != 0 || info.type != 0 || info.name[0] != '\0' ||
+        st3_doc_get_instrument(&doc, 2, &info) != 0 || info.type != 2 || strcmp(info.name, "InsTwo") != 0 ||
+        st3_doc_get_instrument(&doc, 3, &info) != 0 || info.type != 1 || strcmp(info.name, "InsThree") != 0) {
+        fprintf(stderr, "clear_instrument state mismatch\n");
+        rc = 1;
+    }
+
+    /* Delete slot 2: shifts slot 3 -> 2, remaps pattern ins 2->0, 3->2 */
+    if (st3_doc_delete_instrument(&doc, 2) != 0) {
+        fprintf(stderr, "delete_instrument(2) failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (doc.ins_num != 2 ||
+        st3_doc_get_instrument(&doc, 2, &info) != 0 || info.type != 1 || strcmp(info.name, "InsThree") != 0 ||
+        st3_doc_cell(&doc, 0, 0, 0)->ins != 1 ||
+        st3_doc_cell(&doc, 0, 1, 0)->ins != 0 ||
+        st3_doc_cell(&doc, 0, 2, 0)->ins != 2) {
+        fprintf(stderr, "delete_instrument remap mismatch\n");
+        rc = 1;
+    }
+
+    /* Reload roundtrip */
+    st3_doc_t d2;
+    if (st3_doc_load_mem(&d2, doc.data, doc.len, "delins.s3m") != 0) {
+        fprintf(stderr, "reload after delete_instrument failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (d2.ins_num != 2 ||
+        st3_doc_cell(&d2, 0, 1, 0)->ins != 0 ||
+        st3_doc_cell(&d2, 0, 2, 0)->ins != 2 ||
+        st3_doc_get_instrument(&d2, 2, &info) != 0 || strcmp(info.name, "InsThree") != 0) {
+        fprintf(stderr, "reload delete_instrument mismatch\n");
+        rc = 1;
+    }
+    st3_doc_free(&d2);
+
+    /* Delete down to 0 instruments */
+    if (st3_doc_delete_instrument(&doc, 2) != 0 || st3_doc_delete_instrument(&doc, 1) != 0 || doc.ins_num != 0) {
+        fprintf(stderr, "delete down to 0 failed\n");
+        rc = 1;
+    }
+    if (st3_doc_delete_instrument(&doc, 1) == 0) {
+        fprintf(stderr, "expected failure deleting from empty ins list\n");
+        rc = 1;
+    }
+
+    st3_doc_free(&doc);
+    return rc;
+}
+
+static int test_save_file_in_place_path(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+
+    char save_path[260];
+    if (make_temp_path(save_path) != 0) {
+        fprintf(stderr, "make_temp_path failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    int rc = 0;
+    if (st3_doc_save_file(&doc, save_path) != 0 ||
+        strcmp(doc.path, save_path) != 0 ||
+        doc.dirty) {
+        fprintf(stderr, "initial save_file failed: path='%s' dirty=%d\n", doc.path, (int)doc.dirty);
+        rc = 1;
+        goto cleanup;
+    }
+
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x42;
+    doc.dirty = true;
+    if (st3_doc_save_file(&doc, doc.path) != 0 ||
+        strcmp(doc.path, save_path) != 0 ||
+        doc.dirty) {
+        fprintf(stderr, "in-place save_file failed: path='%s' dirty=%d\n", doc.path, (int)doc.dirty);
+        rc = 1;
+        goto cleanup;
+    }
+
+    st3_doc_t reloaded;
+    if (st3_doc_load_file(&reloaded, doc.path) != 0) {
+        fprintf(stderr, "reload after in-place save_file failed: path='%s'\n", doc.path);
+        rc = 1;
+        goto cleanup;
+    }
+    if (st3_doc_cell(&reloaded, 0, 0, 0)->note != 0x42) {
+        fprintf(stderr, "reloaded note mismatch: 0x%02X\n", st3_doc_cell(&reloaded, 0, 0, 0)->note);
+        rc = 1;
+    }
+    st3_doc_free(&reloaded);
+
+cleanup:
+    st3_doc_free(&doc);
+    remove(save_path);
+    return rc;
+}
+
 int main(void) {
     if (test_encode_decode_empty() != 0) return 1;
     if (test_cell_sentinels_roundtrip() != 0) return 1;
@@ -651,6 +778,8 @@ int main(void) {
     if (test_new_empty_and_load_mem() != 0) return 1;
     if (test_pattern_add_clone_delete() != 0) return 1;
     if (test_instrument_sample_and_adlib() != 0) return 1;
+    if (test_clear_and_delete_instrument() != 0) return 1;
+    if (test_save_file_in_place_path() != 0) return 1;
     printf("ok\n");
     return 0;
 }

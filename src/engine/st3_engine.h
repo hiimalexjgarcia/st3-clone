@@ -11,6 +11,7 @@ typedef struct st3_engine_state {
     bool playing;
     bool paused;
     bool pattern_loop;
+    bool auditioning;
     uint32_t mute_mask;
     int order;
     int pattern;
@@ -52,6 +53,8 @@ void st3_engine_solo_channel(int ch);
 void st3_engine_clear_mutes(void);
 uint32_t st3_engine_mute_mask(void);
 void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol);
+void st3_engine_audition_loop(int ch, uint8_t note, uint8_t ins, uint8_t vol);
+void st3_engine_stop_audition(void);
 void st3_engine_render(int16_t *stereo_interleaved, int frames);
 int st3_engine_render_wav(const char *out_path, int rate, int max_seconds);
 void st3_engine_get_state(st3_engine_state_t *out);

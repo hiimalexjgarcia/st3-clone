@@ -277,6 +277,30 @@ int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
                 p[ins->lend + i] = p[ins->lbeg + i];
             }
             ins->lend512 = (uint16_t)ins->lend;
+
+            uint32_t step = ins->lend - ins->lbeg;
+            uint32_t eff_end = ins->lend;
+            if (eff_end <= 500u && step > 0u) {
+                do {
+                    eff_end += step;
+                } while (eff_end < 500u && eff_end + step <= 65535u);
+                if (eff_end > ins->lend) eff_end -= step;
+            }
+            if (eff_end > 65535u) eff_end = 65535u;
+            bool touched = false;
+            for (int i = 0; i < 16; i++) {
+                zchn_t *zc = &song._zchn[i];
+                if (zc->achannelused && zc->lastins == (uint8_t)ins1 && zc->m_base == ins->baseptr) {
+                    zc->m_loop = (uint16_t)ins->lbeg;
+                    zc->m_end = eff_end;
+                    if (zc->m_pos >= eff_end) {
+                        zc->m_pos = zc->m_loop;
+                        zc->m_poslow = 0;
+                    }
+                    touched = true;
+                }
+            }
+            if (touched) updateregs();
         } else {
             int8_t *tail = p + ins->length;
             int8_t a = tail[-1];
@@ -486,6 +510,7 @@ void st3_engine_toggle_pause(void) {
     if (!g_initialized || !g_module_loaded) return;
     lockMixer();
     if (g_auditioning) {
+        end_audition_locked();
         unlockMixer();
         return;
     }
@@ -564,7 +589,7 @@ uint32_t st3_engine_mute_mask(void) {
     return m;
 }
 
-void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+static void audition_note_impl(int ch, uint8_t note, uint8_t ins, uint8_t vol, bool from_loop) {
     if (!g_initialized || !g_module_loaded) return;
     if (note == 0xFFu) return;
     if (ch < 0 || ch >= 32) ch = 0;
@@ -617,7 +642,27 @@ void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
     z->cmd = 0;
     z->info = 0;
     donewnote(hw, false);
+    if (from_loop && si->type == 1 && (si->flags & 1u) && si->lend > si->lbeg) {
+        z->m_pos = si->lbeg;
+        z->m_poslow = 0;
+        z->m_oldpos = 0xFFFFFFFFu;
+    }
     updateregs();
+    unlockMixer();
+}
+
+void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+    audition_note_impl(ch, note, ins, vol, false);
+}
+
+void st3_engine_audition_loop(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+    audition_note_impl(ch, note, ins, vol, true);
+}
+
+void st3_engine_stop_audition(void) {
+    if (!g_initialized) return;
+    lockMixer();
+    end_audition_locked();
     unlockMixer();
 }
 
@@ -668,6 +713,7 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
         unlockMixer();
         free(buf);
         fclose(f);
+        remove(out_path);
         set_error("zplaysong failed");
         return -1;
     }
@@ -729,6 +775,7 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     out->playing = audio.playing && !g_auditioning;
     out->paused = g_paused;
     out->pattern_loop = g_pattern_loop;
+    out->auditioning = g_auditioning;
     out->mute_mask = g_mute_mask;
     out->order = song.breakpat ? song.np_ord : ((song.np_ord > 0) ? (song.np_ord - 1) : 0);
     out->pattern = g_auditioning ? g_audition_saved_pat : song.np_pat;
