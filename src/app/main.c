@@ -60,8 +60,16 @@ int main(int argc, char **argv) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    st3_doc_t doc = {0};
+    ui_t ui;
+    ui_init(&ui);
+    st3_config_default_path(ui.cfg_path, sizeof(ui.cfg_path));
+    st3_config_load(&ui.cfg, ui.cfg_path);
+    ui_grid_set_bold(ui.cfg.font_bold);
+
     SDL_Window *win = SDL_CreateWindow("st3-clone", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                       UI_COLS * UI_CW, UI_ROWS * UI_CH, SDL_WINDOW_SHOWN);
+                                       UI_COLS * UI_CW * ui.cfg.window_scale,
+                                       UI_ROWS * UI_CH * ui.cfg.window_scale, SDL_WINDOW_SHOWN);
     SDL_Renderer *ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!win || !ren) {
         fprintf(stderr, "SDL window/renderer failed: %s\n", SDL_GetError());
@@ -70,13 +78,15 @@ int main(int argc, char **argv) {
         SDL_Quit();
         return 1;
     }
+    SDL_RenderSetLogicalSize(ren, UI_COLS * UI_CW, UI_ROWS * UI_CH);
 
     SDL_StopTextInput();
 
-    st3_doc_t doc = {0};
-    ui_t ui;
-    ui_init(&ui);
-    if (st3_engine_init(44100, 1024, 0) != 0) {
+    const char *env_dev = SDL_getenv("ST3_AUDIO_DEVICE");
+    if ((!env_dev || !env_dev[0]) && ui.cfg.audio_device[0]) {
+        st3_audio_set_device(ui.cfg.audio_device);
+    }
+    if (st3_engine_init(ui.cfg.mix_rate, ui.cfg.mix_buffer_frames, ui.cfg.soundcard) != 0) {
         fprintf(stderr, "st3_engine_init warning: %s\n", st3_engine_last_error());
     }
     if (module_path) {
@@ -104,6 +114,11 @@ int main(int argc, char **argv) {
             if (ui.cur_pat < 0) ui.cur_pat = 0;
             if (ui.cur_row < 0) ui.cur_row = 0;
             if (ui.cur_row > 63) ui.cur_row = 63;
+        }
+        if (ui.window_scale_dirty) {
+            ui.window_scale_dirty = false;
+            SDL_SetWindowSize(win, UI_COLS * UI_CW * ui.cfg.window_scale,
+                              UI_ROWS * UI_CH * ui.cfg.window_scale);
         }
         ui_draw_page(ren, &st, &doc, &ui, module_path);
         SDL_RenderPresent(ren);
