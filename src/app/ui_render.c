@@ -85,7 +85,8 @@ static void draw_header(SDL_Renderer *r, int page, const st3_engine_state_t *st,
 
     snprintf(line, sizeof(line), "Ord:%03d Pat:%03d Row:%02d Spd:%02d Tmp:%03d Vol:%02X  %s%s  Err:%s",
              st->order, st->pattern, st->row, st->speed, st->tempo, st->global_volume,
-             st->playing ? (st->pattern_loop ? "PLAY/PAT" : "PLAY") : "STOP",
+             st->playing ? (st->pattern_loop ? "PLAY/PAT" : "PLAY")
+                         : (st->auditioning ? "AUD" : "STOP"),
              st->paused ? "/PAUSE" : "", st3_engine_last_error());
     ui_draw_text(r, 0, 2, PAL.fg, PAL.bg, line);
     snprintf(line, sizeof(line), "Mix:%d/%d PCM:%d OPL:%d  File:%.40s",
@@ -182,9 +183,34 @@ static void draw_ins_field(SDL_Renderer *r, int x, int y, bool active, const cha
     ui_draw_text(r, x, y, active ? PAL.hi : PAL.fg, active ? PAL.fieldbg : PAL.bg, text);
 }
 
+static const char *adlib_type_name(uint8_t t) {
+    switch (t) {
+    case 2: return "MEL";
+    case 3: return "BDR";
+    case 4: return "SNR";
+    case 5: return "TOM";
+    case 6: return "CYM";
+    case 7: return "HH";
+    default: return "---";
+    }
+}
+
+static const char *adlib_reg_desc(int d) {
+    static const char *DESC[12] = {
+        "Mod Char/Mult", "Car Char/Mult",
+        "Mod KSL/Lvl",   "Car KSL/Lvl",
+        "Mod Att/Dec",   "Car Att/Dec",
+        "Mod Sus/Rel",   "Car Sus/Rel",
+        "Mod Wave",      "Car Wave",
+        "Fdbk/Conn",     "Unused",
+    };
+    if (d < 0 || d >= 12) return "";
+    return DESC[d];
+}
+
 static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_t *ui) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Instrument List  (Enter rename, Ins add, Ctrl+A AdLib, Ctrl+L load)");
+    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Instrument List  (Ins add, Del clr, Ctrl+Del del, Ctrl+A AdLib, Ctrl+L lib)");
     int insn = doc ? doc->ins_num : 0;
     int top = ui->ins_row - 5;
     if (top > insn - 10) top = insn - 10;
@@ -194,7 +220,7 @@ static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const u
         if (!doc || ins > insn) break;
         const char *nm = st3_doc_instrument_name(doc, ins);
         int t = st3_doc_instrument_type(doc, ins);
-        const char *ts = (t == 1) ? "SMP" : (t == 2) ? "MEL" : (t == 3) ? "BDR" : (t == 4) ? "SNR" : (t == 5) ? "TOM" : (t == 6) ? "CYM" : (t == 7) ? "HH " : "---";
+        const char *ts = (t == 1) ? "SMP" : (t >= 2 && t <= 7) ? adlib_type_name((uint8_t)t) : "---";
         snprintf(line, sizeof(line), " %02d %-3s %.56s", ins, ts, nm ? nm : "");
         SDL_Color cbg = (ins == ui->ins_row + 1) ? PAL.curbg : PAL.bg;
         ui_draw_text(r, 2, 6 + i, ins == ui->ins_row + 1 ? PAL.hi : PAL.fg, cbg, line);
@@ -203,9 +229,9 @@ static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const u
     int sel = ui->ins_row + 1;
     st3_ins_info_t info;
     if (doc && sel >= 1 && sel <= insn && st3_doc_get_instrument(doc, sel, &info) == 0) {
-        char fb[32];
+        char fb[48];
         if (info.type == 1) {
-            ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "PCM Params (Lt/Rt field, +/- edit, Shift coarse, T audition):");
+            ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "PCM Params (Lt/Rt field, +/- edit, Shift coarse, T play, Sh+T loop, . stop):");
             snprintf(fb, sizeof(fb), "Vol:%02u", info.vol);
             draw_ins_field(r, 2, 18, ui->ins_field == 0, fb);
             snprintf(fb, sizeof(fb), "C2Spd:%5u", info.c2spd);
@@ -220,14 +246,28 @@ static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const u
             ui_draw_text(r, 57, 18, PAL.dim, PAL.bg, fb);
             snprintf(line, sizeof(line), "Slot %02d: %.28s  Flags:%02X", sel, info.name, info.flags);
             ui_draw_text(r, 2, 19, PAL.dim, PAL.bg, line);
+            ui_draw_text(r, 2, 20, PAL.dim, PAL.bg, "Loop audition: Shift+T starts at LBeg; . or Space stops audition");
         } else if (info.type >= 2 && info.type <= 7) {
-            ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "AdLib Params (Lt/Rt field, +/- or 0-9/A-F Dxx, T audition):");
+            if (info.type == 2) {
+                ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "AdLib Melodic OPL2 (Lt/Rt field, +/- or hex Dxx, T play, . stop):");
+            } else {
+                ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "AdLib Percussion (ST3.21/st3play does not render AdLib drums 3-7):");
+            }
             snprintf(fb, sizeof(fb), "Vol:%02u", info.vol);
             draw_ins_field(r, 2, 18, ui->ins_field == 0, fb);
             snprintf(fb, sizeof(fb), "C2Spd:%5u", info.c2spd);
             draw_ins_field(r, 10, 18, ui->ins_field == 1, fb);
-            snprintf(fb, sizeof(fb), "Type:%d", info.type);
-            ui_draw_text(r, 24, 18, PAL.dim, PAL.bg, fb);
+            if (info.type == 2) {
+                if (ui->ins_field >= 2 && ui->ins_field <= 13) {
+                    int d = ui->ins_field - 2;
+                    snprintf(line, sizeof(line), "Type:2 (MEL)  D%02X: %s", d, adlib_reg_desc(d));
+                } else {
+                    snprintf(line, sizeof(line), "Type:2 (MEL)");
+                }
+            } else {
+                snprintf(line, sizeof(line), "Type:%u (%s - silent in ST3.21)", info.type, adlib_type_name(info.type));
+            }
+            ui_draw_text(r, 24, 18, PAL.dim, PAL.bg, line);
             for (int d = 0; d < 6; d++) {
                 snprintf(fb, sizeof(fb), "D%02X:%02X", d, info.adlib[d]);
                 draw_ins_field(r, 2 + d * 8, 19, ui->ins_field == 2 + d, fb);
@@ -240,7 +280,7 @@ static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const u
     } else {
         ui_draw_text(r, 2, 18, PAL.dim, PAL.bg, "No instruments (Ins add, Ctrl+A init AdLib, Ctrl+L load sample).");
     }
-    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Enter rename  Ins add  Ctrl+A AdLib  Ctrl+L load  T audition  Lt/Rt edit");
+    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Enter name  Ins add  Del clr  Ctrl+Del del  T/Sh+T play  . stop  Ctrl+A/L");
 }
 
 static void draw_browser_entries(SDL_Renderer *r, const ui_browser_t *b, int x, int y, int rows, int name_w, SDL_Color bg) {
@@ -366,11 +406,11 @@ static void draw_help_page(SDL_Renderer *r) {
     ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Quick Help");
     ui_draw_text(r, 2, 7, PAL.fg, PAL.bg, "F1 Orders  F2 Pattern  F3 Instruments  F4 Library  F5 Info  F9 Status  Shift+F9 Setup");
     ui_draw_text(r, 2, 8, PAL.fg, PAL.bg, "F5/Sh+F5 play song  F6 pat loop  Sh+F6 from ord  F7 mark/cur  Sh+F7 mark  F8 stop");
-    ui_draw_text(r, 2, 9, PAL.fg, PAL.bg, "Space pause  Esc menu(N/L/S/W/Q)  Ctrl+Q quit  Ctrl+S save  Ctrl+W/R dialog");
+    ui_draw_text(r, 2, 9, PAL.fg, PAL.bg, "Space pause/stop aud  Esc menu(N/L/S/W/E/Q)  Ctrl+Q quit  Ctrl+S/W/R/E");
     ui_draw_text(r, 2, 10, PAL.fg, PAL.bg, "F2: qwerty note(+audition), . cut, A-Z cmd, [/] pat, Ctrl+Ins/Del pat, Alt+D clone");
     ui_draw_text(r, 2, 11, PAL.fg, PAL.bg, "F2 blk: Alt+B beg E end U unmark C copy O paste P mix Z clr Q/A +/-1 semi");
     ui_draw_text(r, 2, 12, PAL.fg, PAL.bg, "F2 ch: Alt+M/F9 mute  Alt+S/F10 solo  Alt+0 unmute  Tab ch  F11/12 oct  +/- step");
-    ui_draw_text(r, 2, 13, PAL.fg, PAL.bg, "F3: Enter rename  Ins add  Ctrl+A AdLib  Ctrl+L F4 lib  T audition  Lt/Rt +/- hex");
+    ui_draw_text(r, 2, 13, PAL.fg, PAL.bg, "F3: Enter name Ins add Del clr Ctrl+Del del T/Sh+T play/loop . stop Ctrl+A/L");
     ui_draw_text(r, 2, 14, PAL.fg, PAL.bg, "F4: Up/Dn/Pg move  Enter open/load .wav/.smp  Bksp up  R refresh  Lt/Rt slot");
     ui_draw_text(r, 2, 15, PAL.fg, PAL.bg, "Edit: Ctrl+Z undo  Ctrl+Y redo  Ctrl+N new song  Ctrl+Shift+N name  Ctrl+P length");
     ui_draw_text(r, 2, 16, PAL.fg, PAL.bg, "F1: Enter open pat, Ins/Del order, S/s spd T/t tmp G/g gvol (Shift=+), hex edit");
@@ -381,8 +421,9 @@ static void draw_file_dialog(SDL_Renderer *r, const ui_t *ui) {
     for (int y = 5; y <= 20; y++) {
         for (int x = 6; x <= 73; x++) ui_draw_char(r, x, y, ' ', PAL.hi, PAL.menubg);
     }
-    const char *title = (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M) ? " Save S3M As "
-                      : (ui->file_dialog.mode == UI_BROWSE_SAMPLES)  ? " Load Sample (.wav/.smp) "
+    const char *title = (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M)   ? " Save S3M As "
+                      : (ui->file_dialog.mode == UI_BROWSE_EXPORT_WAV) ? " Export WAV "
+                      : (ui->file_dialog.mode == UI_BROWSE_SAMPLES)    ? " Load Sample (.wav/.smp) "
                       : " Load S3M Module ";
     ui_draw_text(r, 8, 5, PAL.hi, PAL.menubg, title);
     char line[128];
@@ -391,6 +432,8 @@ static void draw_file_dialog(SDL_Renderer *r, const ui_t *ui) {
     draw_browser_entries(r, &ui->file_dialog, 8, 8, 11, 52, PAL.menubg);
     if (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M) {
         ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/save  N filename  T path  Bksp up  Esc cancel");
+    } else if (ui->file_dialog.mode == UI_BROWSE_EXPORT_WAV) {
+        ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/export  N filename  T path  Bksp up  Esc cancel");
     } else {
         ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/load  T path prompt  Bksp up  Esc cancel");
     }
@@ -408,7 +451,10 @@ static void draw_footer_and_menu(SDL_Renderer *r, const ui_t *ui) {
                      ui->file_dialog.status[0] ? ui->file_dialog.status : "File Dialog (Esc cancel)");
     } else if (ui->menu_open) {
         for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, "MENU: N New  L Load  S Save  W SaveAs  Q Quit  Esc close");
+        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, "MENU: N New  L Load  S Save  W SaveAs  E WAV  Q Quit  Esc close");
+    } else if (ui->notice[0]) {
+        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
+        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, ui->notice);
     } else {
         ui_draw_text(r, 0, UI_ROWS - 2, PAL.dim, PAL.bg,
                      "F1-5/9/10 pages  F5-7 play F8 stop Space pause Esc menu Ctrl+S/W save Ctrl+Q quit");
@@ -417,16 +463,17 @@ static void draw_footer_and_menu(SDL_Renderer *r, const ui_t *ui) {
     if (ui->file_dialog.open) {
         draw_file_dialog(r, ui);
     } else if (ui->menu_open) {
-        for (int y = 6; y <= 15; y++) {
+        for (int y = 6; y <= 16; y++) {
             for (int x = 22; x <= 58; x++) ui_draw_char(r, x, y, ' ', PAL.hi, PAL.menubg);
         }
         ui_draw_text(r, 24, 6, PAL.hi, PAL.menubg, " ST3 Clone Main Menu ");
-        ui_draw_text(r, 24, 8, ui->menu_sel == 0 ? PAL.hi : PAL.fg, ui->menu_sel == 0 ? PAL.curbg : PAL.menubg, " N  New song          ");
-        ui_draw_text(r, 24, 9, ui->menu_sel == 1 ? PAL.hi : PAL.fg, ui->menu_sel == 1 ? PAL.curbg : PAL.menubg, " L  Load module...    ");
+        ui_draw_text(r, 24, 8,  ui->menu_sel == 0 ? PAL.hi : PAL.fg, ui->menu_sel == 0 ? PAL.curbg : PAL.menubg, " N  New song          ");
+        ui_draw_text(r, 24, 9,  ui->menu_sel == 1 ? PAL.hi : PAL.fg, ui->menu_sel == 1 ? PAL.curbg : PAL.menubg, " L  Load module...    ");
         ui_draw_text(r, 24, 10, ui->menu_sel == 2 ? PAL.hi : PAL.fg, ui->menu_sel == 2 ? PAL.curbg : PAL.menubg, " S  Save module       ");
         ui_draw_text(r, 24, 11, ui->menu_sel == 3 ? PAL.hi : PAL.fg, ui->menu_sel == 3 ? PAL.curbg : PAL.menubg, " W  Save module as... ");
-        ui_draw_text(r, 24, 12, ui->menu_sel == 4 ? PAL.hi : PAL.fg, ui->menu_sel == 4 ? PAL.curbg : PAL.menubg, " Q  Quit              ");
-        ui_draw_text(r, 24, 14, PAL.dim, PAL.menubg, "Enter select  Esc close");
+        ui_draw_text(r, 24, 12, ui->menu_sel == 4 ? PAL.hi : PAL.fg, ui->menu_sel == 4 ? PAL.curbg : PAL.menubg, " E  Export WAV...     ");
+        ui_draw_text(r, 24, 13, ui->menu_sel == 5 ? PAL.hi : PAL.fg, ui->menu_sel == 5 ? PAL.curbg : PAL.menubg, " Q  Quit              ");
+        ui_draw_text(r, 24, 15, PAL.dim, PAL.menubg, "Enter select  Esc close");
     }
 }
 

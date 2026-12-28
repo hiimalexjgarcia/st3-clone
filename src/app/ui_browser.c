@@ -65,6 +65,9 @@ static bool matches_mode(int mode, const char *name) {
     if (mode == UI_BROWSE_SAMPLES) {
         return has_ext_ci(name, ".wav") || has_ext_ci(name, ".smp");
     }
+    if (mode == UI_BROWSE_EXPORT_WAV) {
+        return has_ext_ci(name, ".wav");
+    }
     return has_ext_ci(name, ".s3m");
 }
 

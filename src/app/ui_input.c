@@ -204,6 +204,88 @@ static void apply_setup_change(st3_doc_t *doc, ui_t *ui, int dir) {
     }
 }
 
+static const char *path_basename(const char *path) {
+    const char *base = path ? path : "";
+    for (const char *p = base; *p; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    return base;
+}
+
+static void join_dir_file_trunc(const char *dir, const char *base, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    size_t dl = dir ? strlen(dir) : 0u;
+    size_t bl = base ? strlen(base) : 0u;
+    bool need_sep = (dl > 0u && dir[dl - 1u] != '/' && dir[dl - 1u] != '\\');
+    char sep = '/';
+#ifdef _WIN32
+    sep = '\\';
+#endif
+    if (dl > 0u && dl + (need_sep ? 1u : 0u) + bl < cap) {
+        memcpy(out, dir, dl);
+        size_t pos = dl;
+        if (need_sep) out[pos++] = sep;
+        memcpy(out + pos, base, bl);
+        out[pos + bl] = '\0';
+    } else {
+        copy_str_trunc(out, cap, base ? base : "");
+    }
+}
+
+static void default_wav_filename(const st3_doc_t *doc, char *out, size_t cap) {
+    const char *base = (doc && doc->path[0]) ? path_basename(doc->path) : "";
+    if (!base[0]) {
+        copy_str_trunc(out, cap, "module.wav");
+        return;
+    }
+    size_t bl = strlen(base);
+    if (bl >= 4u &&
+        (base[bl - 4u] == '.') &&
+        (base[bl - 3u] == 's' || base[bl - 3u] == 'S') &&
+        (base[bl - 2u] == '3') &&
+        (base[bl - 1u] == 'm' || base[bl - 1u] == 'M')) {
+        size_t stem = bl - 4u;
+        if (stem + 4u < cap) {
+            memcpy(out, base, stem);
+            memcpy(out + stem, ".wav", 5u);
+            return;
+        }
+    }
+    if (bl + 4u < cap) {
+        memcpy(out, base, bl);
+        memcpy(out + bl, ".wav", 5u);
+    } else {
+        copy_str_trunc(out, cap, "module.wav");
+    }
+}
+
+static void export_wav_path(st3_doc_t *doc, ui_t *ui, const char *path) {
+    if (!doc || !doc->data || !path || !path[0]) {
+        copy_str_trunc(ui->notice, sizeof(ui->notice), "WAV export cancelled (invalid path)");
+        return;
+    }
+    st3_engine_state_t st;
+    st3_engine_get_state(&st);
+    if (!st.module_loaded) {
+        if (st3_doc_write_back(doc) != 0 || st3_engine_load_s3m_mem(doc->data, doc->len) != 0) {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "WAV export failed: module load error");
+            return;
+        }
+        st3_engine_get_state(&st);
+    }
+    int rate = st.mix_rate > 0 ? st.mix_rate : 44100;
+    if (st3_engine_render_wav(path, rate, 300) == 0) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "Exported WAV: %.48s (%.32s)",
+                 path_basename(path), st3_engine_last_error());
+        copy_str_trunc(ui->notice, sizeof(ui->notice), msg);
+    } else {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "WAV export failed: %.64s", st3_engine_last_error());
+        copy_str_trunc(ui->notice, sizeof(ui->notice), msg);
+    }
+}
+
 static void load_module_path(const char *val, st3_doc_t *doc, ui_t *ui,
                              char *module_path_buf, size_t module_path_cap,
                              const char **module_path) {
@@ -260,6 +342,8 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
             sync_instrument(doc, ins);
         } else if (kind == 4) {
             load_module_path(val, doc, ui, module_path_buf, module_path_cap, module_path);
+        } else if (kind == 5 && doc->data) {
+            export_wav_path(doc, ui, val);
         }
         return;
     }
@@ -287,32 +371,30 @@ static void handle_file_dialog_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
         b->open = false;
         if (mode == UI_BROWSE_SAVE_S3M && doc->data) {
             prompt_open(ui, 1, 0, "Save module as", doc->path[0] ? doc->path : "module.s3m");
+        } else if (mode == UI_BROWSE_EXPORT_WAV && doc->data) {
+            char wav_name[128], init[256];
+            default_wav_filename(doc, wav_name, sizeof(wav_name));
+            join_dir_file_trunc(b->dir, wav_name, init, sizeof(init));
+            prompt_open(ui, 5, 0, "Export WAV to", init);
         } else {
             prompt_open(ui, 4, 0, "Load module", "");
         }
         return;
     }
-    if (k == SDLK_n && b->mode == UI_BROWSE_SAVE_S3M && doc->data) {
+    if (k == SDLK_n && (b->mode == UI_BROWSE_SAVE_S3M || b->mode == UI_BROWSE_EXPORT_WAV) && doc->data) {
         char init[256];
-        const char *base = doc->path[0] ? doc->path : "module.s3m";
-        const char *slash = strrchr(base, '/');
-        if (slash) base = slash + 1;
-        size_t dl = strlen(b->dir);
-        size_t bl = strlen(base);
-        bool need_slash = (dl > 0 && b->dir[dl - 1] != '/');
-        if (dl + (need_slash ? 1u : 0u) + bl < sizeof(init)) {
-            memcpy(init, b->dir, dl);
-            size_t pos = dl;
-            if (need_slash) init[pos++] = '/';
-            memcpy(init + pos, base, bl);
-            init[pos + bl] = '\0';
+        if (b->mode == UI_BROWSE_EXPORT_WAV) {
+            char wav_name[128];
+            default_wav_filename(doc, wav_name, sizeof(wav_name));
+            join_dir_file_trunc(b->dir, wav_name, init, sizeof(init));
+            b->open = false;
+            prompt_open(ui, 5, 0, "Export WAV to", init);
         } else {
-            size_t cpy = bl < sizeof(init) - 1u ? bl : sizeof(init) - 1u;
-            memcpy(init, base, cpy);
-            init[cpy] = '\0';
+            const char *base = doc->path[0] ? path_basename(doc->path) : "module.s3m";
+            join_dir_file_trunc(b->dir, base, init, sizeof(init));
+            b->open = false;
+            prompt_open(ui, 1, 0, "Save module as", init);
         }
-        b->open = false;
-        prompt_open(ui, 1, 0, "Save module as", init);
         return;
     }
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
@@ -328,6 +410,8 @@ static void handle_file_dialog_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                     snprintf(module_path_buf, module_path_cap, "%s", doc->path);
                     *module_path = module_path_buf;
                 }
+            } else if (mode == UI_BROWSE_EXPORT_WAV && doc->data) {
+                export_wav_path(doc, ui, picked);
             }
         }
     }
@@ -337,8 +421,8 @@ static void handle_menu_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                             char *module_path_buf, size_t module_path_cap,
                             const char **module_path, bool *running) {
     if (k == SDLK_ESCAPE) { ui->menu_open = false; return; }
-    if (k == SDLK_UP) { ui->menu_sel = (ui->menu_sel + 4) % 5; return; }
-    if (k == SDLK_DOWN) { ui->menu_sel = (ui->menu_sel + 1) % 5; return; }
+    if (k == SDLK_UP) { ui->menu_sel = (ui->menu_sel + 5) % 6; return; }
+    if (k == SDLK_DOWN) { ui->menu_sel = (ui->menu_sel + 1) % 6; return; }
     if (k == SDLK_n || (k == SDLK_RETURN && ui->menu_sel == 0)) {
         ui->menu_open = false;
         new_empty_song(doc, ui, module_path_buf, module_path_cap, module_path);
@@ -359,7 +443,12 @@ static void handle_menu_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
         if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path);
         return;
     }
-    if (k == SDLK_q || (k == SDLK_RETURN && ui->menu_sel == 4)) {
+    if (k == SDLK_e || (k == SDLK_RETURN && ui->menu_sel == 4)) {
+        ui->menu_open = false;
+        if (doc->data) open_file_dialog(ui, UI_BROWSE_EXPORT_WAV, doc->path);
+        return;
+    }
+    if (k == SDLK_q || (k == SDLK_RETURN && ui->menu_sel == 5)) {
         *running = false;
     }
 }
@@ -369,6 +458,10 @@ static bool handle_global_ctrl_key(SDL_Keycode k, bool shift, st3_doc_t *doc, ui
                                    const char **module_path) {
     if (k == SDLK_w) {
         if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path);
+        return true;
+    }
+    if (k == SDLK_e) {
+        if (doc->data) open_file_dialog(ui, UI_BROWSE_EXPORT_WAV, doc->path);
         return true;
     }
     if (k == SDLK_r) {
@@ -610,8 +703,13 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
         if (!ctrl && !alt && k == SDLK_t) {
             int ins = ui->ins_row + 1;
             if (ins >= 1 && ins <= doc->ins_num) {
-                st3_engine_audition_note(0, 0x40, (uint8_t)ins, ST3DOC_VOL_NONE);
+                if (shift) st3_engine_audition_loop(0, 0x40, (uint8_t)ins, ST3DOC_VOL_NONE);
+                else st3_engine_audition_note(0, 0x40, (uint8_t)ins, ST3DOC_VOL_NONE);
             }
+            return;
+        }
+        if (!ctrl && !alt && k == SDLK_PERIOD) {
+            st3_engine_stop_audition();
             return;
         }
         if (!ctrl && !alt && nib >= 0 && ui->ins_field >= 2 && ui->ins_field <= 13) {
@@ -965,6 +1063,30 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             if (ui->ord_row >= doc->ord_num) ui->ord_row = doc->ord_num - 1;
             doc->dirty = true;
             sync_orders(doc);
+        } else if (ui->page == UI_PAGE_INSTRUMENTS && doc->data && doc->ins_num > 0) {
+            int sel = ui->ins_row + 1;
+            if (sel >= 1 && sel <= doc->ins_num) {
+                if (ctrl) {
+                    if (st3_doc_delete_instrument(doc, sel) == 0) {
+                        if (doc->ins_num == 0) {
+                            ui->ins_row = 0;
+                            ui->cur_ins = 1;
+                        } else {
+                            if (ui->ins_row >= doc->ins_num) ui->ins_row = doc->ins_num - 1;
+                            if (ui->cur_ins > doc->ins_num) ui->cur_ins = doc->ins_num;
+                        }
+                        ui->ins_field = 0;
+                        reload_engine(doc);
+                        snprintf(ui->notice, sizeof(ui->notice), "Deleted instrument %02d", sel);
+                    }
+                } else {
+                    if (st3_doc_clear_instrument(doc, sel) == 0) {
+                        ui->ins_field = 0;
+                        reload_engine(doc);
+                        snprintf(ui->notice, sizeof(ui->notice), "Cleared instrument %02d", sel);
+                    }
+                }
+            }
         } else if (ui->page == UI_PAGE_PATTERN && doc->data) {
             if (ctrl) {
                 if (st3_doc_delete_pattern(doc, ui->cur_pat) == 0) {
@@ -1006,6 +1128,7 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
         return;
     }
     if (e->type != SDL_KEYDOWN) return;
+    ui->notice[0] = '\0';
 
     SDL_Keymod mod = e->key.keysym.mod;
     bool ctrl = (mod & KMOD_CTRL) != 0;

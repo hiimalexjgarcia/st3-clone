@@ -345,6 +345,16 @@ static int test_browser(void) {
     ui_browser_move(&b, 2, 10);
     if (check(ui_browser_enter(&b, picked, sizeof(picked)) == 1 && strcmp(picked, f_w) == 0, "select wav file")) {
         rc = 1;
+        goto cleanup;
+    }
+
+    ui_browser_init(&b, UI_BROWSE_EXPORT_WAV, root);
+    if (check(b.count == 3 &&
+              strcmp(b.entries[0].name, "..") == 0 &&
+              strcmp(b.entries[1].name, "sub") == 0 &&
+              strcmp(b.entries[2].name, "kick.wav") == 0,
+              "browser export wav filter")) {
+        rc = 1;
     }
 
 cleanup:

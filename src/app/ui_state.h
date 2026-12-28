@@ -67,8 +67,9 @@ typedef struct {
     bool input_skip_text;
     char input_buf[256];
     char input_prompt[64];
-    int input_kind; /* 1=saveas,2=songname,3=insname,4=load */
+    int input_kind; /* 1=saveas,2=songname,3=insname,4=load,5=exportwav */
     int input_ins;
+    char notice[128];
     bool mark_set;
     int mark_pat;
     int mark_row;
