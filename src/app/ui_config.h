@@ -4,11 +4,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define ST3_PALETTE_ST3_BLUE 0
-#define ST3_PALETTE_DARK 1
-#define ST3_PALETTE_AMBER 2
-#define ST3_PALETTE_GREEN 3
-#define ST3_PALETTE_COUNT 4
+#define ST3_PALETTE_ST3_CLASSIC 0
+#define ST3_PALETTE_ST3_BLUE 1
+#define ST3_PALETTE_DARK 2
+#define ST3_PALETTE_AMBER 3
+#define ST3_PALETTE_GREEN 4
+#define ST3_PALETTE_COUNT 5
 
 typedef struct {
     int soundcard; /* -1=Auto, 0=GUS, 1=SB Pro */

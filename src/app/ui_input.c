@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app/ui_grid.h"
 #include "engine/st3_engine.h"
 
 static void copy_str_trunc(char *dst, size_t cap, const char *src) {
@@ -188,7 +189,7 @@ static void apply_setup_change(st3_doc_t *doc, ui_t *ui, int dir) {
         break;
     case 4:
         ui->cfg.font_bold = !ui->cfg.font_bold;
-        snprintf(ui->setup_status, sizeof(ui->setup_status), "Font: %s", ui->cfg.font_bold ? "5x7 Bold" : "5x7 Thin");
+        snprintf(ui->setup_status, sizeof(ui->setup_status), "Font: %s", ui->cfg.font_bold ? "8x8 Bold" : "8x8 Thin");
         break;
     case 5: {
         int s = ui->cfg.window_scale + dir;
@@ -358,12 +359,12 @@ static void handle_file_dialog_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                                    const char **module_path) {
     ui_browser_t *b = &ui->file_dialog;
     if (k == SDLK_ESCAPE) { b->open = false; return; }
-    if (k == SDLK_UP) { ui_browser_move(b, -1, 11); return; }
-    if (k == SDLK_DOWN) { ui_browser_move(b, 1, 11); return; }
-    if (k == SDLK_PAGEUP) { ui_browser_move(b, -11, 11); return; }
-    if (k == SDLK_PAGEDOWN) { ui_browser_move(b, 11, 11); return; }
-    if (k == SDLK_HOME) { ui_browser_move(b, -UI_BROWSER_MAX_ENTRIES, 11); return; }
-    if (k == SDLK_END) { ui_browser_move(b, UI_BROWSER_MAX_ENTRIES, 11); return; }
+    if (k == SDLK_UP) { ui_browser_move(b, -1, UI_DIALOG_VISIBLE_ROWS); return; }
+    if (k == SDLK_DOWN) { ui_browser_move(b, 1, UI_DIALOG_VISIBLE_ROWS); return; }
+    if (k == SDLK_PAGEUP) { ui_browser_move(b, -UI_DIALOG_VISIBLE_ROWS, UI_DIALOG_VISIBLE_ROWS); return; }
+    if (k == SDLK_PAGEDOWN) { ui_browser_move(b, UI_DIALOG_VISIBLE_ROWS, UI_DIALOG_VISIBLE_ROWS); return; }
+    if (k == SDLK_HOME) { ui_browser_move(b, -UI_BROWSER_MAX_ENTRIES, UI_DIALOG_VISIBLE_ROWS); return; }
+    if (k == SDLK_END) { ui_browser_move(b, UI_BROWSER_MAX_ENTRIES, UI_DIALOG_VISIBLE_ROWS); return; }
     if (k == SDLK_BACKSPACE) { ui_browser_parent(b); return; }
     if (k == SDLK_r) { ui_browser_refresh(b); return; }
     if (k == SDLK_t) {
@@ -951,7 +952,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             if (ui->ins_row > 0) ui->ins_row--;
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
-            ui_browser_move(&ui->lib_browser, -1, 13);
+            ui_browser_move(&ui->lib_browser, -1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
             if (ui->setup_row > 0) ui->setup_row--;
         } else if (ui->cur_row > 0) {
@@ -968,7 +969,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             if (ui->ins_row < maxi) ui->ins_row++;
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
-            ui_browser_move(&ui->lib_browser, 1, 13);
+            ui_browser_move(&ui->lib_browser, 1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
             if (ui->setup_row < 5) ui->setup_row++;
         } else if (ui->cur_row < 63) {
@@ -982,7 +983,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->ins_row = ui->ins_row >= 10 ? ui->ins_row - 10 : 0;
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
-            ui_browser_move(&ui->lib_browser, -13, 13);
+            ui_browser_move(&ui->lib_browser, -UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
         } else {
             ui->cur_row = ui->cur_row >= 16 ? ui->cur_row - 16 : 0;
         }
@@ -997,7 +998,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->ins_row = ui->ins_row + 10 <= maxi ? ui->ins_row + 10 : maxi;
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
-            ui_browser_move(&ui->lib_browser, 13, 13);
+            ui_browser_move(&ui->lib_browser, UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
         } else {
             ui->cur_row = ui->cur_row + 16 < 64 ? ui->cur_row + 16 : 63;
         }
@@ -1007,7 +1008,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         if (ui->page == UI_PAGE_PATTERN) ui->cur_row = 0;
         else if (ui->page == UI_PAGE_ORDERS) ui->ord_row = 0;
         else if (ui->page == UI_PAGE_INSTRUMENTS) { ui->ins_row = 0; ui->cur_ins = 1; }
-        else if (ui->page == UI_PAGE_LIBRARY) ui_browser_move(&ui->lib_browser, -UI_BROWSER_MAX_ENTRIES, 13);
+        else if (ui->page == UI_PAGE_LIBRARY) ui_browser_move(&ui->lib_browser, -UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
         else if (ui->page == UI_PAGE_SETUP) ui->setup_row = 0;
         else st3_engine_goto(0, 0);
         ui->hex_high = true;
@@ -1019,7 +1020,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->ins_row = (doc->data && doc->ins_num > 0) ? (doc->ins_num - 1) : 0;
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
-            ui_browser_move(&ui->lib_browser, UI_BROWSER_MAX_ENTRIES, 13);
+            ui_browser_move(&ui->lib_browser, UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
             ui->setup_row = 5;
         }

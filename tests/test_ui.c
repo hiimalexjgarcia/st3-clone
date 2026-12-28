@@ -372,7 +372,7 @@ static int test_config(void) {
     st3_config_t cfg;
     st3_config_defaults(&cfg);
     if (check(cfg.soundcard == 0 && cfg.mix_rate == 44100 && cfg.mix_buffer_frames == 1024 &&
-              cfg.palette == ST3_PALETTE_ST3_BLUE && !cfg.font_bold && cfg.window_scale == 1 &&
+              cfg.palette == ST3_PALETTE_ST3_CLASSIC && !cfg.font_bold && cfg.window_scale == 1 &&
               cfg.audio_device[0] == '\0', "config defaults")) {
         return 1;
     }
@@ -439,6 +439,27 @@ static int test_config(void) {
     if (check(loaded.soundcard == 1 && loaded.mix_rate == 192000 && loaded.mix_buffer_frames == 128 &&
               loaded.palette == ST3_PALETTE_GREEN && !loaded.font_bold && loaded.window_scale == 3 &&
               strcmp(loaded.audio_device, "My DAC 2") == 0, "config clamp/parse tokens")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Verify explicit st3 and st3_blue palette tokens */
+    FILE *fp = fopen(cfg_path, "wb");
+    if (!fp) { rc = 1; goto cleanup; }
+    fputs("palette = st3\n", fp);
+    fclose(fp);
+    if (check(st3_config_load(&loaded, cfg_path) == 0 && loaded.palette == ST3_PALETTE_ST3_CLASSIC,
+              "config parse st3 -> classic")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    fp = fopen(cfg_path, "wb");
+    if (!fp) { rc = 1; goto cleanup; }
+    fputs("palette = st3_blue\n", fp);
+    fclose(fp);
+    if (check(st3_config_load(&loaded, cfg_path) == 0 && loaded.palette == ST3_PALETTE_ST3_BLUE,
+              "config parse st3_blue")) {
         rc = 1;
         goto cleanup;
     }

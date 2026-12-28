@@ -96,7 +96,7 @@ S3M bytes remain the stable interchange format between editing, saving, and play
 
 ### 3. GUI System (`src/app/`)
 
-Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/browser/config/render/input separation (`ui_state.c` and `ui_input.c` remain unit-testable without linking `libSDL2`/`st3play`). Phase 6 upgrades `ui_grid` to an authentic **80×50 VGA CP437 8×8 grid** with 3D beveled panels, ST3.21 tan/olive default palette, and the unified ST3 top header while keeping all cross-platform QoL features.
+Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`) with 3D beveled panels, authentic ST3.21 tan/olive default palette (`ST3 Classic` plus `ST3 Blue`, `Dark Slate`, `Amber CRT`, `Green CRT`), and the unified ST3 top header while keeping modular state/browser/config/render/input separation (`ui_state.c` and `ui_input.c` remain unit-testable without linking `libSDL2`/`st3play`).
 
 ### 4. Validation & Parity Testing
 
@@ -109,11 +109,11 @@ Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/brow
 
 | Screen / Area | Current `st3-clone` | ST3.21 Parity Target |
 |---|---|---|
-| **Display Grid & Theme** | 80×25, built-in 5×7 font, ST3 Blue default + 3 presets | 80×50 CP437 8×8 font, 3D beveled tan/olive default palette (preserving presets & thin/bold option), unified top header (`Song`/`Instrument`/`Order`/`Pattern`/`Row`/`Channel`/`File`/`Chord`/`C.Tempo`/`C.Speed`/`Baseoctave`, memory readout, 3-line shortcut strip) |
-| **F1 — Order List & Variables** | Order list + 3 globals (`speed`/`tempo`/`global_vol`) | 32-row orders, 32 channel mappings (`L1..R8`, `A1..A9`, `--`) + per-channel default pan (`defaultpan252`), full `Init`/`Current` Global Variables (`Tempo`, `Speed`, `GlobalVol`, `MasterVol`, `Vol0 Optimizations`, `Force Amiga Limits`, `Fast volumeslides`, `MOD edit mode`, `UltraClick-removal`, `Enable Stereo`), inline `Song` box, `G` jump-to-pattern |
-| **F2 — Pattern Editor** | 4 ch × 15 rows, 13-char cells, mute marker `*` | 5 ch (`01: L1`..`05: L3`) × 32 rows, configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), bottom edit mask (`^^^ ^^`) & polychannel `M`, stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight |
+| **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 4 presets, thin/bold), unified top header | Exact 13-color RGB (`0..63`) custom palette editor in `Shift+F9` + live `Chord` / `FreeMem` parity |
+| **F1 — Order List & Variables** | 32-row order well + globals summary well (`speed`/`tempo`/`global_vol`) | 32 channel mappings (`L1..R8`, `A1..A9`, `--`) + per-channel default pan (`defaultpan252`), full `Init`/`Current` Global Variables (`Tempo`, `Speed`, `GlobalVol`, `MasterVol`, `Vol0 Optimizations`, `Force Amiga Limits`, `Fast volumeslides`, `MOD edit mode`, `UltraClick-removal`, `Enable Stereo`), inline `Song` box, `G` jump-to-pattern |
+| **F2 — Pattern Editor** | 5 ch × 32 rows, 13-char cells with `·` placeholders, beat shading (4/16), `▲▲▲ ▲▲` markers, mute marker `*` | Channel mapping labels (`01: L1`..), configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), live edit mask toggle & polychannel `M`, stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight |
 | **F2 — Editing & Area Commands** | Basic QWERTY notes, `.`, `A-Z`, `[/]`, 9 block ops, `Alt+M/S/0` mute/solo | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode, Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, `Ctrl+Enter`/`Ctrl+Bksp` pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` |
-| **F3 — Instrument List** | 10-row list + bottom PCM/AdLib editor, `Ins`/`Del`/`Ctrl+Del`/`Ctrl+A`/`Ctrl+L`/`T`/`Shift+T`/`.` | 32-row list + right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) save (`Alt+O`/`Alt+W`), sample tools (`Alt+M` maximize, `Alt+A` flip, `Alt+X`/`Alt+S` exchange/swap, `Alt+V` text view, cut at loop end, C4Spd `+ - * /`), full OPL2 FM bitfield editor |
+| **F3 — Instrument List** | 30-row list well + right subwindow, `Ins`/`Del`/`Ctrl+Del`/`Ctrl+A`/`Ctrl+L`/`T`/`Shift+T`/`.` | 32-row list + interactive right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) save (`Alt+O`/`Alt+W`), sample tools (`Alt+M` maximize, `Alt+A` flip, `Alt+X`/`Alt+S` exchange/swap, `Alt+V` text view, cut at loop end, C4Spd `+ - * /`), full OPL2 FM bitfield editor |
 | **F4 — Instrument Library** | Full-page `.wav`/`.smp` POSIX/Win32 browser | Dual-pane ST3 library with `SCRS`/`SCRI` header inspection, `Alt+G` cd, `F3 -> Enter`/`F4` workflow (keeping direct `F4` as QoL) |
 | **F5 — InfoPage** | Static module metadata | Live 4/8/16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`) + bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-` |
 | **F9 / Shift+F9 / F10 / Esc** | Basic status, Setup (6 rows + device), single help screen, 6-item Esc menu | `F9` song memory breakdown + engine status; `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmation dialogs + UI `Ctrl+P` length dialog stopping playback per `WHATSNEW.321` |
@@ -149,8 +149,8 @@ Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/brow
 
 #### Phase 6 — Reference Baseline & Authentic 80×50 ST3 Visual Shell
 - [x] Re-run `scripts/capture_st3_dosbox.sh` against local `reference/scrmt321/ST3.EXE` to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and verify the full 15-screen manifest (including `ctrl-l-load.png`, populated `ARMANI.S3M`, and `-x` InfoPage scopes).
-- [ ] Use REA MCP server + DOSBox-X dumps/captures as needed to extract exact ST3.21 default palette RGB values, CP437 bevel geometry, and undocumented UI details.
-- [ ] Upgrade `ui_grid` to an 80×50 VGA text grid with CP437 8×8 font, 3D beveled panels, authentic ST3.21 tan/olive default palette (retaining presets & thin/bold option), and the unified ST3 top header + shortcut strip.
+- [x] Extract exact ST3.21 default VGA RGB palette values (`ST3 Classic`), `640×400` (`80×50` × `8×8`) grid metrics, header well coordinates, and 5-channel pattern geometry from verified DOSBox-X captures.
+- [x] Upgrade `ui_grid` to an 80×50 VGA text grid with self-authored CP437 8×8 font, 3D beveled panels/wells, authentic ST3.21 tan/olive default palette (`ST3 Classic` + `ST3 Blue`/`Dark Slate`/`Amber CRT`/`Green CRT` & thin/bold option), and the unified ST3 top header + shortcut strip.
 
 #### Phase 7 — Screen-by-Screen UI Parity (`F1`, `F2`, `F3`, `F4`, `F9`, `Shift+F9`, `F10`, `Esc`)
 - [ ] `F1` Order List & Variables: 32-row orders, 32-channel mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + header flags, inline `Song` box, `G` jump-to-pattern, and live engine sync.
@@ -186,7 +186,6 @@ Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/brow
 
 ## Immediate Next Implementation Steps
 
-1. Use REA + the verified DOSBox-X captures as needed to confirm exact ST3.21 palette RGB values, CP437 bevel geometry, and header layout, then implement **Phase 6** (80×50 VGA grid, CP437 8×8 font, beveled tan/olive default palette, unified top header).
-2. Implement **Phase 7a** (`F1` Order List, 32-channel mapping & default pan, full `Init`/`Current` Global Variables, and live engine sync).
-3. Progress through **Phases 7b–9** (`F2`/`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
-4. Verify Linux/macOS/Windows GitHub Actions CI runs for `main` (pushed at `bee8e4b`).
+1. Implement **Phase 7a** (`F1` Order List, 32-channel mapping & default pan, full `Init`/`Current` Global Variables + S3M header flags, inline `Song` box, `G` jump-to-pattern, and live engine sync).
+2. Progress through **Phases 7b–9** (`F2`/`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
+3. Verify Linux/macOS/Windows GitHub Actions CI runs for `main` (pushed at `bee8e4b`).

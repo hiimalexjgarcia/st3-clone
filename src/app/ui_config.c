@@ -52,7 +52,7 @@ static void clamp_config(st3_config_t *cfg) {
     if (cfg->mix_rate > 192000) cfg->mix_rate = 192000;
     if (cfg->mix_buffer_frames < 128) cfg->mix_buffer_frames = 128;
     if (cfg->mix_buffer_frames > 8192) cfg->mix_buffer_frames = 8192;
-    if (cfg->palette < 0 || cfg->palette >= ST3_PALETTE_COUNT) cfg->palette = ST3_PALETTE_ST3_BLUE;
+    if (cfg->palette < 0 || cfg->palette >= ST3_PALETTE_COUNT) cfg->palette = ST3_PALETTE_ST3_CLASSIC;
     if (cfg->window_scale < 1) cfg->window_scale = 1;
     if (cfg->window_scale > 3) cfg->window_scale = 3;
     cfg->audio_device[sizeof(cfg->audio_device) - 1u] = '\0';
@@ -64,7 +64,7 @@ void st3_config_defaults(st3_config_t *cfg) {
     cfg->soundcard = 0;
     cfg->mix_rate = 44100;
     cfg->mix_buffer_frames = 1024;
-    cfg->palette = ST3_PALETTE_ST3_BLUE;
+    cfg->palette = ST3_PALETTE_ST3_CLASSIC;
     cfg->font_bold = false;
     cfg->window_scale = 1;
 }
@@ -105,10 +105,12 @@ static int parse_soundcard(const char *v) {
 }
 
 static int parse_palette(const char *v) {
-    if (ci_strcmp(v, "st3") == 0 || ci_strcmp(v, "st3_blue") == 0 || strcmp(v, "0") == 0) return ST3_PALETTE_ST3_BLUE;
-    if (ci_strcmp(v, "dark") == 0 || strcmp(v, "1") == 0) return ST3_PALETTE_DARK;
-    if (ci_strcmp(v, "amber") == 0 || strcmp(v, "2") == 0) return ST3_PALETTE_AMBER;
-    if (ci_strcmp(v, "green") == 0 || strcmp(v, "3") == 0) return ST3_PALETTE_GREEN;
+    if (ci_strcmp(v, "st3") == 0 || ci_strcmp(v, "st3_classic") == 0 ||
+        ci_strcmp(v, "classic") == 0 || strcmp(v, "0") == 0) return ST3_PALETTE_ST3_CLASSIC;
+    if (ci_strcmp(v, "st3_blue") == 0 || ci_strcmp(v, "blue") == 0 || strcmp(v, "1") == 0) return ST3_PALETTE_ST3_BLUE;
+    if (ci_strcmp(v, "dark") == 0 || strcmp(v, "2") == 0) return ST3_PALETTE_DARK;
+    if (ci_strcmp(v, "amber") == 0 || strcmp(v, "3") == 0) return ST3_PALETTE_AMBER;
+    if (ci_strcmp(v, "green") == 0 || strcmp(v, "4") == 0) return ST3_PALETTE_GREEN;
     return atoi(v);
 }
 
@@ -195,6 +197,7 @@ static const char *soundcard_token(int sc) {
 
 static const char *palette_token(int pal) {
     switch (pal) {
+    case ST3_PALETTE_ST3_BLUE: return "st3_blue";
     case ST3_PALETTE_DARK: return "dark";
     case ST3_PALETTE_AMBER: return "amber";
     case ST3_PALETTE_GREEN: return "green";
@@ -241,9 +244,10 @@ const char *st3_config_soundcard_name(int sc) {
 
 const char *st3_config_palette_name(int pal) {
     switch (pal) {
+    case ST3_PALETTE_ST3_BLUE: return "ST3 Blue";
     case ST3_PALETTE_DARK: return "Dark Slate";
     case ST3_PALETTE_AMBER: return "Amber CRT";
     case ST3_PALETTE_GREEN: return "Green CRT";
-    default: return "ST3 Blue";
+    default: return "ST3 Classic";
     }
 }

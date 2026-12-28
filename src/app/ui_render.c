@@ -1,167 +1,453 @@
 #include "app/ui_render.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "app/ui_grid.h"
 
 typedef struct {
-    SDL_Color fg;
-    SDL_Color hi;
-    SDL_Color dim;
-    SDL_Color bg;
-    SDL_Color barbg;
-    SDL_Color curbg;
-    SDL_Color playbg;
-    SDL_Color fieldbg;
-    SDL_Color blkbg;
-    SDL_Color menubg;
+    SDL_Color panel;
+    SDL_Color bevel_hi;
+    SDL_Color bevel_lo;
+    SDL_Color panel_fg;
+    SDL_Color panel_dim;
+    SDL_Color well_bg;
+    SDL_Color well_fg;
+    SDL_Color well_hi;
+    SDL_Color well_white;
+    SDL_Color beat4_bg;
+    SDL_Color beat16_bg;
+    SDL_Color ch_hdr_bg;
+    SDL_Color ch_hdr_fg;
+    SDL_Color cur_bg;
+    SDL_Color field_bg;
+    SDL_Color field_fg;
+    SDL_Color play_bg;
+    SDL_Color blk_bg;
+    SDL_Color blk_beat;
+    SDL_Color err_fg;
+    SDL_Color menu_bg;
+    SDL_Color menu_sel;
 } ui_palette_t;
 
 static const ui_palette_t PALETTES[ST3_PALETTE_COUNT] = {
+    /* ST3 Classic — exact RGB values extracted from ST3 3.21 reference captures */
+    {
+        .panel      = {166, 146, 85, 255},
+        .bevel_hi   = {255, 223, 134, 255},
+        .bevel_lo   = {81, 69, 40, 255},
+        .panel_fg   = {0, 0, 0, 255},
+        .panel_dim  = {81, 69, 40, 255},
+        .well_bg    = {0, 0, 0, 255},
+        .well_fg    = {154, 150, 146, 255},
+        .well_hi    = {0, 178, 0, 255},
+        .well_white = {255, 255, 255, 255},
+        .beat4_bg   = {48, 44, 40, 255},
+        .beat16_bg  = {73, 65, 60, 255},
+        .ch_hdr_bg  = {81, 69, 40, 255},
+        .ch_hdr_fg  = {255, 223, 134, 255},
+        .cur_bg     = {81, 69, 40, 255},
+        .field_bg   = {255, 223, 134, 255},
+        .field_fg   = {0, 0, 0, 255},
+        .play_bg    = {24, 62, 24, 255},
+        .blk_bg     = {20, 36, 89, 255},
+        .blk_beat   = {24, 48, 117, 255},
+        .err_fg     = {231, 0, 0, 255},
+        .menu_bg    = {166, 146, 85, 255},
+        .menu_sel   = {81, 69, 40, 255},
+    },
     /* ST3 Blue */
     {
-        .fg = {198, 198, 198, 255},
-        .hi = {120, 220, 255, 255},
-        .dim = {120, 120, 120, 255},
-        .bg = {0, 0, 32, 255},
-        .barbg = {20, 40, 80, 255},
-        .curbg = {60, 60, 120, 255},
-        .playbg = {30, 70, 40, 255},
-        .fieldbg = {90, 90, 170, 255},
-        .blkbg = {25, 65, 95, 255},
-        .menubg = {20, 20, 60, 255},
+        .panel      = {24, 42, 84, 255},
+        .bevel_hi   = {120, 170, 235, 255},
+        .bevel_lo   = {10, 18, 40, 255},
+        .panel_fg   = {215, 225, 240, 255},
+        .panel_dim  = {125, 145, 180, 255},
+        .well_bg    = {0, 0, 24, 255},
+        .well_fg    = {198, 204, 218, 255},
+        .well_hi    = {120, 220, 255, 255},
+        .well_white = {255, 255, 255, 255},
+        .beat4_bg   = {16, 26, 56, 255},
+        .beat16_bg  = {28, 44, 86, 255},
+        .ch_hdr_bg  = {14, 28, 60, 255},
+        .ch_hdr_fg  = {150, 225, 255, 255},
+        .cur_bg     = {52, 68, 130, 255},
+        .field_bg   = {110, 200, 255, 255},
+        .field_fg   = {0, 0, 24, 255},
+        .play_bg    = {24, 72, 46, 255},
+        .blk_bg     = {32, 72, 112, 255},
+        .blk_beat   = {44, 92, 138, 255},
+        .err_fg     = {255, 96, 96, 255},
+        .menu_bg    = {24, 42, 84, 255},
+        .menu_sel   = {62, 92, 156, 255},
     },
     /* Dark Slate */
     {
-        .fg = {210, 214, 222, 255},
-        .hi = {110, 200, 255, 255},
-        .dim = {110, 118, 130, 255},
-        .bg = {18, 22, 28, 255},
-        .barbg = {34, 42, 54, 255},
-        .curbg = {56, 70, 92, 255},
-        .playbg = {32, 74, 52, 255},
-        .fieldbg = {76, 102, 140, 255},
-        .blkbg = {40, 62, 86, 255},
-        .menubg = {26, 32, 42, 255},
+        .panel      = {44, 52, 64, 255},
+        .bevel_hi   = {120, 136, 158, 255},
+        .bevel_lo   = {18, 22, 28, 255},
+        .panel_fg   = {220, 226, 236, 255},
+        .panel_dim  = {138, 148, 164, 255},
+        .well_bg    = {16, 20, 26, 255},
+        .well_fg    = {206, 212, 222, 255},
+        .well_hi    = {110, 205, 255, 255},
+        .well_white = {255, 255, 255, 255},
+        .beat4_bg   = {28, 34, 44, 255},
+        .beat16_bg  = {42, 52, 66, 255},
+        .ch_hdr_bg  = {30, 38, 48, 255},
+        .ch_hdr_fg  = {130, 212, 255, 255},
+        .cur_bg     = {58, 72, 94, 255},
+        .field_bg   = {110, 200, 255, 255},
+        .field_fg   = {12, 16, 22, 255},
+        .play_bg    = {28, 72, 50, 255},
+        .blk_bg     = {38, 66, 102, 255},
+        .blk_beat   = {52, 86, 128, 255},
+        .err_fg     = {255, 100, 100, 255},
+        .menu_bg    = {44, 52, 64, 255},
+        .menu_sel   = {72, 90, 118, 255},
     },
     /* Amber CRT */
     {
-        .fg = {230, 165, 60, 255},
-        .hi = {255, 220, 120, 255},
-        .dim = {135, 88, 28, 255},
-        .bg = {20, 12, 0, 255},
-        .barbg = {58, 34, 0, 255},
-        .curbg = {96, 56, 8, 255},
-        .playbg = {68, 60, 12, 255},
-        .fieldbg = {132, 82, 14, 255},
-        .blkbg = {74, 44, 8, 255},
-        .menubg = {36, 20, 0, 255},
+        .panel      = {68, 40, 4, 255},
+        .bevel_hi   = {210, 138, 36, 255},
+        .bevel_lo   = {28, 16, 0, 255},
+        .panel_fg   = {255, 212, 120, 255},
+        .panel_dim  = {156, 104, 34, 255},
+        .well_bg    = {18, 10, 0, 255},
+        .well_fg    = {230, 165, 60, 255},
+        .well_hi    = {255, 228, 128, 255},
+        .well_white = {255, 240, 185, 255},
+        .beat4_bg   = {38, 22, 2, 255},
+        .beat16_bg  = {58, 34, 4, 255},
+        .ch_hdr_bg  = {42, 24, 2, 255},
+        .ch_hdr_fg  = {255, 220, 120, 255},
+        .cur_bg     = {96, 56, 8, 255},
+        .field_bg   = {245, 180, 60, 255},
+        .field_fg   = {18, 10, 0, 255},
+        .play_bg    = {68, 62, 12, 255},
+        .blk_bg     = {84, 44, 12, 255},
+        .blk_beat   = {108, 60, 16, 255},
+        .err_fg     = {255, 90, 40, 255},
+        .menu_bg    = {68, 40, 4, 255},
+        .menu_sel   = {120, 72, 12, 255},
     },
     /* Green CRT */
     {
-        .fg = {90, 215, 110, 255},
-        .hi = {175, 255, 185, 255},
-        .dim = {42, 120, 56, 255},
-        .bg = {0, 20, 6, 255},
-        .barbg = {10, 52, 20, 255},
-        .curbg = {22, 88, 36, 255},
-        .playbg = {36, 98, 48, 255},
-        .fieldbg = {34, 122, 52, 255},
-        .blkbg = {18, 70, 32, 255},
-        .menubg = {6, 34, 12, 255},
+        .panel      = {14, 56, 22, 255},
+        .bevel_hi   = {98, 210, 118, 255},
+        .bevel_lo   = {4, 24, 8, 255},
+        .panel_fg   = {190, 255, 198, 255},
+        .panel_dim  = {64, 140, 78, 255},
+        .well_bg    = {0, 16, 4, 255},
+        .well_fg    = {90, 215, 110, 255},
+        .well_hi    = {180, 255, 188, 255},
+        .well_white = {225, 255, 228, 255},
+        .beat4_bg   = {6, 36, 12, 255},
+        .beat16_bg  = {16, 56, 24, 255},
+        .ch_hdr_bg  = {8, 38, 14, 255},
+        .ch_hdr_fg  = {175, 255, 185, 255},
+        .cur_bg     = {26, 94, 40, 255},
+        .field_bg   = {110, 235, 130, 255},
+        .field_fg   = {0, 20, 6, 255},
+        .play_bg    = {36, 108, 52, 255},
+        .blk_bg     = {18, 72, 48, 255},
+        .blk_beat   = {28, 96, 66, 255},
+        .err_fg     = {255, 120, 80, 255},
+        .menu_bg    = {14, 56, 22, 255},
+        .menu_sel   = {32, 108, 48, 255},
     },
 };
 
 static const ui_palette_t *g_pal = &PALETTES[0];
 #define PAL (*g_pal)
 
-static void draw_header(SDL_Renderer *r, int page, const st3_engine_state_t *st, const st3_doc_t *doc, const char *loaded_path) {
-    char line[128];
-    const ui_page_info_t *pinfo = ui_page_info(page);
-    snprintf(line, sizeof(line), " Scream Tracker 3 Clone | %s (%s) | %s%s",
-             pinfo->name, pinfo->key, doc && doc->dirty ? "*" : "", doc ? doc->name : "");
-    for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, 0, ' ', PAL.hi, PAL.barbg);
-    ui_draw_text(r, 0, 0, PAL.hi, PAL.barbg, line);
+static const char *short_basename(const char *path) {
+    if (!path || !path[0]) return "";
+    const char *base = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    return base;
+}
 
-    snprintf(line, sizeof(line), "Ord:%03d Pat:%03d Row:%02d Spd:%02d Tmp:%03d Vol:%02X  %s%s  Err:%s",
-             st->order, st->pattern, st->row, st->speed, st->tempo, st->global_volume,
-             st->playing ? (st->pattern_loop ? "PLAY/PAT" : "PLAY")
-                         : (st->auditioning ? "AUD" : "STOP"),
-             st->paused ? "/PAUSE" : "", st3_engine_last_error());
-    ui_draw_text(r, 0, 2, PAL.fg, PAL.bg, line);
-    snprintf(line, sizeof(line), "Mix:%d/%d PCM:%d OPL:%d  File:%.40s",
-             st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices, loaded_path ? loaded_path : "");
-    ui_draw_text(r, 0, 3, PAL.dim, PAL.bg, line);
-    ui_draw_hline(r, 4, PAL.dim, PAL.bg);
+static int active_order_count(const st3_doc_t *doc) {
+    if (!doc) return 0;
+    int n = 0;
+    for (int i = 0; i < doc->ord_num; i++) {
+        if (doc->orders[i] == 255) break;
+        n++;
+    }
+    return n;
+}
+
+static const char *screen_divider_title(int page) {
+    switch (page) {
+    case UI_PAGE_ORDERS:      return "Order List and Variables (F1)";
+    case UI_PAGE_PATTERN:     return "Pattern Editor (F2)";
+    case UI_PAGE_INSTRUMENTS: return "Instrument List (F3)";
+    case UI_PAGE_LIBRARY:     return "Instrument Library (F4)";
+    case UI_PAGE_INFO:        return "InfoPage (F5)";
+    case UI_PAGE_STATUS:      return "Status Screen (F9)";
+    case UI_PAGE_SETUP:       return "Configuration (Shift+F9)";
+    case UI_PAGE_HELP:        return "Quickhelp (F10)";
+    default:                  return "Scream Tracker 3 Clone";
+    }
+}
+
+static void draw_header(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc,
+                        const ui_t *ui, const char *loaded_path) {
+    char line[128];
+
+    /* Top title line */
+    ui_draw_text(r, 6, 1, PAL.bevel_hi, PAL.panel, "Scream Tracker 3 Clone");
+    ui_draw_text(r, 51, 1, PAL.bevel_hi, PAL.panel, "ST3.21 Parity (GPLv2+)");
+
+    /* Left metadata labels */
+    ui_draw_text(r, 8, 3, PAL.panel_fg, PAL.panel, "Song");
+    ui_draw_text(r, 2, 4, PAL.panel_fg, PAL.panel, "Instrument");
+    ui_draw_text(r, 7, 5, PAL.panel_fg, PAL.panel, "Order");
+    ui_draw_text(r, 5, 6, PAL.panel_fg, PAL.panel, "Pattern");
+    ui_draw_text(r, 23, 6, PAL.panel_fg, PAL.panel, "Row");
+    ui_draw_text(r, 33, 6, PAL.panel_fg, PAL.panel, "Channel");
+
+    /* Right metadata labels */
+    ui_draw_text(r, 47, 3, PAL.panel_fg, PAL.panel, "File");
+    ui_draw_text(r, 46, 4, PAL.panel_fg, PAL.panel, "Chord");
+    ui_draw_text(r, 44, 5, PAL.panel_fg, PAL.panel, "C.Tempo");
+    ui_draw_text(r, 44, 6, PAL.panel_fg, PAL.panel, "C.Speed");
+    ui_draw_text(r, 64, 6, PAL.panel_fg, PAL.panel, "Baseoctave");
+
+    /* Left recessed wells */
+    ui_draw_well(r, 13, 3, 30, 2, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 13, 5, 7, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 13, 6, 2, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 27, 6, 2, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 41, 6, 2, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+
+    /* Right recessed wells */
+    ui_draw_well(r, 52, 3, 25, 2, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 52, 5, 2, 2, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_well(r, 75, 6, 2, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+
+    /* Populate left wells */
+    snprintf(line, sizeof(line), "%s%.28s", (doc && doc->dirty) ? "*" : "", doc ? doc->name : "");
+    ui_draw_text_n(r, 13, 3, 30, PAL.well_hi, PAL.well_bg, line);
+
+    int active_ins = (ui->page == UI_PAGE_INSTRUMENTS) ? (ui->ins_row + 1) : ui->cur_ins;
+    if (active_ins < 1) active_ins = 1;
+    const char *ins_name = (doc && active_ins <= doc->ins_num) ? st3_doc_instrument_name(doc, active_ins) : "";
+    snprintf(line, sizeof(line), "%02d:%-26.26s", active_ins, ins_name ? ins_name : "");
+    ui_draw_text_n(r, 13, 4, 30, PAL.well_hi, PAL.well_bg, line);
+
+    int ord_max = active_order_count(doc);
+    snprintf(line, sizeof(line), "%03d/%03d", st->order >= 0 ? st->order : 0, ord_max);
+    ui_draw_text_n(r, 13, 5, 7, PAL.well_hi, PAL.well_bg, line);
+
+    int show_pat = st->playing ? st->pattern : ui->cur_pat;
+    int show_row = st->playing ? st->row : ui->cur_row;
+    snprintf(line, sizeof(line), "%02d", show_pat >= 0 ? (show_pat % 100) : 0);
+    ui_draw_text_n(r, 13, 6, 2, PAL.well_hi, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "%02d", show_row >= 0 ? (show_row % 100) : 0);
+    ui_draw_text_n(r, 27, 6, 2, PAL.well_hi, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "%02d", ui->cur_ch + 1);
+    ui_draw_text_n(r, 41, 6, 2, PAL.well_hi, PAL.well_bg, line);
+
+    /* Populate right wells */
+    const char *base = short_basename(loaded_path);
+    if (base[0]) {
+        snprintf(line, sizeof(line), "%s%.17s (S3M)", (doc && doc->dirty) ? "*" : "", base);
+    } else {
+        snprintf(line, sizeof(line), "%s", (doc && doc->dirty) ? "*untitled.s3m" : "(none)");
+    }
+    ui_draw_text_n(r, 52, 3, 25, PAL.well_hi, PAL.well_bg, line);
+    ui_draw_text_n(r, 52, 4, 25, PAL.well_hi, PAL.well_bg, "none");
+
+    int show_tempo = (st->playing && st->tempo > 0) ? st->tempo
+                   : (doc && doc->init_tempo > 0) ? doc->init_tempo : st->tempo;
+    int show_speed = (st->playing && st->speed > 0) ? st->speed
+                   : (doc && doc->init_speed > 0) ? doc->init_speed : st->speed;
+    snprintf(line, sizeof(line), "%02X", (unsigned)(show_tempo & 0xFF));
+    ui_draw_text_n(r, 52, 5, 2, PAL.well_hi, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "%02d", show_speed >= 0 ? (show_speed % 100) : 0);
+    ui_draw_text_n(r, 52, 6, 2, PAL.well_hi, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "%2d", ui->base_oct);
+    ui_draw_text_n(r, 75, 6, 2, PAL.well_hi, PAL.well_bg, line);
+
+    /* Row 8: live status / notice on left, cross-platform audio telemetry on right */
+    if (st->playing) {
+        snprintf(line, sizeof(line), "%s%s; ord:%03d/%03d pat:%02d row:%02d",
+                 st->pattern_loop ? "Playing pattern" : "Playing",
+                 st->paused ? " (paused)" : "",
+                 st->order, ord_max, st->pattern, st->row);
+        ui_draw_text_n(r, 3, 8, 51, PAL.panel_fg, PAL.panel, line);
+    } else if (st->auditioning) {
+        ui_draw_text_n(r, 3, 8, 51, PAL.panel_fg, PAL.panel, "Auditioning... (. or Space to stop)");
+    } else if (st->paused) {
+        ui_draw_text_n(r, 3, 8, 51, PAL.panel_fg, PAL.panel, "Paused (Space resume, F8 stop)");
+    } else if (ui->notice[0]) {
+        ui_draw_text_n(r, 3, 8, 51, PAL.panel_fg, PAL.panel, ui->notice);
+    }
+
+    const char *sc = st3_config_soundcard_name(st->soundcard);
+    snprintf(line, sizeof(line), "Mix:%5d/%4d %s", st->mix_rate, st->mix_buffer_frames, sc);
+    ui_draw_text_n(r, 55, 8, 22, PAL.panel_fg, PAL.panel, line);
+    const char *err = st3_engine_last_error();
+    if (err && err[0] && strcmp(err, "ok") != 0) {
+        snprintf(line, sizeof(line), "Err: %.17s", err);
+        ui_draw_text_n(r, 55, 9, 22, PAL.err_fg, PAL.panel, line);
+    } else {
+        snprintf(line, sizeof(line), "PCM:%2d   OPL:%2d", st->pcm_voices, st->opl_voices);
+        ui_draw_text_n(r, 55, 9, 22, PAL.panel_fg, PAL.panel, line);
+    }
+
+    /* Rows 10..12: ST3 shortcut strip */
+    ui_draw_text(r, 3, 10, PAL.bevel_hi, PAL.panel, "ESC ..... Main Menu     F1..F4 .. Edit Screen");
+    ui_draw_text(r, 3, 11, PAL.bevel_hi, PAL.panel, "F10 ..... Quick-Help    CTRL-R .. Load Module");
+    ui_draw_text(r, 3, 12, PAL.bevel_hi, PAL.panel, "CTRL-Q .. Quit          F5/F8 ... Play / Stop");
+
+    /* Row 14: dotted screen divider */
+    ui_draw_dotted_title(r, 14, 2, 78, PAL.panel_dim, PAL.bevel_hi, PAL.panel,
+                         screen_divider_title(ui->page));
 }
 
 static void draw_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, const ui_t *ui) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Orders                  Global");
-    int start = ui->ord_row - 5;
-    if (start < 0) start = 0;
     int ordn = doc ? doc->ord_num : 0;
-    for (int i = 0; i < 16 && start + i < ordn; i++) {
+    int start = ui->ord_row - 12;
+    if (start > ordn - 32) start = ordn - 32;
+    if (start < 0) start = 0;
+
+    ui_draw_well(r, 6, 16, 4, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    for (int i = 0; i < 32; i++) {
         int o = start + i;
+        snprintf(line, sizeof(line), "%03d", o);
+        ui_draw_text(r, 2, 16 + i, PAL.panel_fg, PAL.panel, line);
+        if (!doc || o >= ordn) {
+            ui_draw_text_n(r, 6, 16 + i, 4, PAL.well_fg, PAL.well_bg, " -- ");
+            continue;
+        }
         uint8_t v = doc->orders[o];
-        char b[40];
-        const char *mark = (v == 255) ? "---" : (v == 254) ? "+++" : "   ";
-        snprintf(b, sizeof(b), " %02X: %02X %s %s", o, v, mark, o == st->order ? "<" : " ");
-        SDL_Color cbg = (o == ui->ord_row) ? PAL.curbg : PAL.bg;
-        ui_draw_text(r, 2, 6 + i, o == ui->ord_row ? PAL.hi : (o == st->order ? PAL.hi : PAL.fg), cbg, b);
+        char ob[8];
+        if (v == 255) snprintf(ob, sizeof(ob), " -- ");
+        else if (v == 254) snprintf(ob, sizeof(ob), " ++ ");
+        else snprintf(ob, sizeof(ob), " %02X ", v);
+        bool is_cur = (o == ui->ord_row);
+        bool is_play = (o == st->order);
+        SDL_Color fg = is_cur ? PAL.field_fg : (is_play ? PAL.well_hi : PAL.well_fg);
+        SDL_Color bg = is_cur ? PAL.field_bg : (is_play ? PAL.play_bg : PAL.well_bg);
+        ui_draw_text_n(r, 6, 16 + i, 4, fg, bg, ob);
+        if (is_play) {
+            ui_draw_char(r, 11, 16 + i, (unsigned char)UI_GLYPH_ARROW_L, PAL.panel_fg, PAL.panel);
+        }
     }
+
+    ui_draw_text(r, 15, 15, PAL.panel_fg, PAL.panel, "Global Variables & Module Summary");
+    ui_draw_well(r, 15, 17, 61, 17, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
     if (doc) {
-        snprintf(line, sizeof(line), "Song: %.28s", doc->name);
-        ui_draw_text(r, 28, 6, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "Orders:%3d  Patterns:%3d  Ins:%3d", doc->ord_num, doc->pat_num, doc->ins_num);
-        ui_draw_text(r, 28, 7, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "Init Speed:%2d (S/s) Tempo:%3d (T/t) GVol:%02X (G/g)", doc->init_speed, doc->init_tempo, doc->global_vol);
-        ui_draw_text(r, 28, 8, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "Edit order %02X (hex, Enter open pat, Ins/Del)", ui->ord_row);
-        ui_draw_text(r, 28, 10, PAL.dim, PAL.bg, line);
-        ui_draw_text(r, 28, 12, PAL.dim, PAL.bg, "Ctrl+Shift+N song name  Ctrl+W/Shift+S saveas");
+        snprintf(line, sizeof(line), "Song Name   : %.28s", doc->name);
+        ui_draw_text_n(r, 17, 19, 57, PAL.well_hi, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Orders      : %3d   Patterns: %3d   Instruments: %3d",
+                 doc->ord_num, doc->pat_num, doc->ins_num);
+        ui_draw_text_n(r, 17, 21, 57, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Init Speed  : %3d   (S=inc / s=dec)", doc->init_speed);
+        ui_draw_text_n(r, 17, 23, 57, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Init Tempo  : %3d   (hex %02X, T=inc / t=dec)",
+                 doc->init_tempo, doc->init_tempo);
+        ui_draw_text_n(r, 17, 24, 57, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Global Vol  :  %02X   (%2d/64, G=inc / g=dec)",
+                 doc->global_vol, doc->global_vol);
+        ui_draw_text_n(r, 17, 25, 57, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Editing Ord : %03d   (hex nibbles, Enter opens pat)", ui->ord_row);
+        ui_draw_text_n(r, 17, 27, 57, PAL.well_hi, PAL.well_bg, line);
+        ui_draw_text_n(r, 17, 29, 57, PAL.well_fg, PAL.well_bg,
+                       "Ins/Del order slot   Ctrl+Shift+N edit song name");
+        ui_draw_text_n(r, 17, 30, 57, PAL.well_fg, PAL.well_bg,
+                       "Ctrl+S save   Ctrl+W Save As   Ctrl+E Export WAV");
+        ui_draw_text_n(r, 17, 32, 57, PAL.well_fg, PAL.well_bg,
+                       "(32-ch mapping/pan & full Init/Cur table: Phase 7a)");
     }
-    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Up/Dn Enter pat  Ins/Del hex  S/s spd T/t tmp G/g gvol (Shift=+)");
+
+    ui_draw_text(r, 15, 36, PAL.panel_fg, PAL.panel, "Quick Keys:");
+    ui_draw_text(r, 15, 38, PAL.bevel_hi, PAL.panel, "Up/Down/PgUp/PgDn  Move order cursor");
+    ui_draw_text(r, 15, 39, PAL.bevel_hi, PAL.panel, "0-9 / A-F          Edit pattern order (hex)");
+    ui_draw_text(r, 15, 40, PAL.bevel_hi, PAL.panel, "Enter              Open pattern at cursor in F2");
+    ui_draw_text(r, 15, 41, PAL.bevel_hi, PAL.panel, "Ins / Del          Insert / delete order entry");
+    ui_draw_text(r, 15, 42, PAL.bevel_hi, PAL.panel, "S/s  T/t  G/g      Speed / Tempo / Global Vol");
+}
+
+static unsigned char cell_display_char(char ch) {
+    return (ch == '.') ? (unsigned char)UI_GLYPH_MDOT : (unsigned char)ch;
 }
 
 static void draw_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, ui_t *ui) {
     char line[128];
     int pat = ui->cur_pat;
     if (doc && pat >= doc->pat_num) pat = doc->pat_num ? doc->pat_num - 1 : 0;
-    snprintf(line, sizeof(line), "Pat %02X/%02X Row %02X Ch %02X F:%d Ins:%02d Oct:%d Step:%d",
-             pat, doc && doc->pat_num ? doc->pat_num - 1 : 0,
-             ui->cur_row, ui->cur_ch, ui->cur_field, ui->cur_ins, ui->base_oct, ui->edit_step);
-    ui_draw_text(r, 1, 5, PAL.hi, PAL.bg, line);
+
+    /* Compact non-overlapping hint on empty row 13 above the dotted title */
+    snprintf(line, sizeof(line), "Pat %02d/%02d Step:%d  Tab ch [/] pat Alt+B..A blk Alt+M/S/0 mute Ctrl+Ins/Del",
+             pat, doc && doc->pat_num ? doc->pat_num - 1 : 0, ui->edit_step);
+    ui_draw_text_n(r, 3, 13, 74, PAL.panel_dim, PAL.panel, line);
+
     int ch_start = 0;
-    if (ui->cur_ch >= 4) ch_start = ui->cur_ch - 3;
-    ui_draw_text(r, 1, 6, PAL.dim, PAL.bg, "Row");
-    for (int cidx = 0; cidx < 4; cidx++) {
+    if (ui->cur_ch >= 5) ch_start = ui->cur_ch - 4;
+
+    /* 5 visible channels at cols 5, 19, 33, 47, 61 (width 13 each, dividers at 18, 32, 46, 60) */
+    for (int cidx = 0; cidx < 5; cidx++) {
         int ch = ch_start + cidx;
+        int cx = 5 + cidx * 14;
         if (ch >= 32) break;
         bool muted = (st->mute_mask & (1u << ch)) != 0;
-        char chlbl[16];
-        snprintf(chlbl, sizeof(chlbl), "Ch%02d%c", ch, muted ? '*' : ' ');
-        ui_draw_text(r, 5 + cidx * 15, 6, muted ? PAL.dim : PAL.fg, PAL.bg, chlbl);
+        snprintf(line, sizeof(line), " %02d: Ch%02d%c   ", ch + 1, ch + 1, muted ? '*' : ' ');
+        ui_draw_text_n(r, cx, 15, 13, muted ? PAL.panel_dim : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
     }
+
+    ui_draw_well(r, 5, 16, 69, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+
     if (ui->cur_row < ui->top_row) ui->top_row = ui->cur_row;
-    if (ui->cur_row >= ui->top_row + 15) ui->top_row = ui->cur_row - 14;
-    for (int i = 0; i < 15; i++) {
+    if (ui->cur_row >= ui->top_row + 32) ui->top_row = ui->cur_row - 31;
+    if (ui->top_row < 0) ui->top_row = 0;
+    if (ui->top_row > 32) ui->top_row = 32;
+
+    for (int i = 0; i < 32; i++) {
         int row = ui->top_row + i;
         if (row >= 64) break;
-        char rb[4];
-        snprintf(rb, sizeof(rb), "%02X", row);
-        SDL_Color rbg = (st->playing && row == st->row && pat == st->pattern) ? PAL.playbg : PAL.bg;
-        ui_draw_text(r, 1, 7 + i, row == st->row ? PAL.hi : PAL.fg, rbg, rb);
-        for (int cidx = 0; cidx < 4; cidx++) {
+        int y = 16 + i;
+        bool is_play_row = (st->playing && row == st->row && pat == st->pattern);
+        bool is_beat16 = (row % 16 == 0);
+        bool is_beat4 = (row % 4 == 0);
+        SDL_Color row_bg = is_play_row ? PAL.play_bg
+                         : is_beat16   ? PAL.beat16_bg
+                         : is_beat4    ? PAL.beat4_bg
+                                       : PAL.well_bg;
+
+        char rb[16];
+        snprintf(rb, sizeof(rb), "%02d", row);
+        SDL_Color rfg = (row == ui->cur_row) ? PAL.bevel_hi : PAL.panel_fg;
+        ui_draw_text(r, 2, y, rfg, PAL.panel, rb);
+        if (is_play_row) {
+            ui_draw_char(r, 4, y, (unsigned char)UI_GLYPH_ARROW_R, PAL.panel_fg, PAL.panel);
+        }
+
+        for (int cidx = 0; cidx < 5; cidx++) {
             int ch = ch_start + cidx;
-            if (ch >= 32) break;
+            int cx = 5 + cidx * 14;
+            if (cidx > 0) {
+                ui_draw_char(r, cx - 1, y, (unsigned char)UI_GLYPH_VLINE, PAL.panel_dim, row_bg);
+            }
+            if (ch >= 32) {
+                ui_fill_cells(r, cx, y, 13, 1, row_bg);
+                continue;
+            }
             st3_cell_t *c = doc ? st3_doc_cell((st3_doc_t *)doc, pat, row, ch) : NULL;
             char ct[16];
             ui_cell_text(c, ct);
-            int cx = 5 + cidx * 15;
             bool active_cell = (row == ui->cur_row && ch == ui->cur_ch);
             bool in_blk = ui_block_contains(ui, pat, row, ch);
-            for (int k = 0; k < 13 && cx + k < UI_COLS; k++) {
+            SDL_Color cell_base_bg = active_cell ? PAL.cur_bg
+                                   : in_blk      ? ((is_beat4 || is_beat16) ? PAL.blk_beat : PAL.blk_bg)
+                                                 : row_bg;
+            for (int k = 0; k < 13; k++) {
                 bool active_field = false;
                 if (active_cell) {
                     if (ui->cur_field == 0) active_field = (k >= 0 && k <= 2);
@@ -170,17 +456,28 @@ static void draw_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, con
                     else if (ui->cur_field == 3) active_field = (k == 10);
                     else if (ui->cur_field == 4) active_field = (k >= 11 && k <= 12);
                 }
-                SDL_Color cfg = active_field ? PAL.hi : PAL.fg;
-                SDL_Color cbg = active_field ? PAL.fieldbg : (active_cell ? PAL.curbg : (in_blk ? PAL.blkbg : rbg));
-                ui_draw_char(r, cx + k, 7 + i, (unsigned char)ct[k], cfg, cbg);
+                SDL_Color cfg = active_field ? PAL.field_fg : (in_blk ? PAL.well_white : PAL.well_fg);
+                SDL_Color cbg = active_field ? PAL.field_bg : cell_base_bg;
+                ui_draw_char(r, cx + k, y, cell_display_char(ct[k]), cfg, cbg);
             }
         }
     }
-    ui_draw_text(r, 1, 22, PAL.dim, PAL.bg, "Tab ch [/] pat Alt+B/E/U/C/O/P/Z/Q/A blk Alt+M/S/0 mute Ctrl+Ins/Del pat");
+
+    /* Row 48: ST3 edit-mask markers under the active channel */
+    int ac_idx = ui->cur_ch - ch_start;
+    if (ac_idx >= 0 && ac_idx < 5) {
+        int ax = 5 + ac_idx * 14;
+        ui_draw_char(r, ax + 0, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, ax + 1, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, ax + 2, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, ax + 4, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, ax + 5, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+    }
 }
 
-static void draw_ins_field(SDL_Renderer *r, int x, int y, bool active, const char *text) {
-    ui_draw_text(r, x, y, active ? PAL.hi : PAL.fg, active ? PAL.fieldbg : PAL.bg, text);
+static void draw_ins_field(SDL_Renderer *r, int x, int y, int w, bool active, const char *text) {
+    ui_draw_text_n(r, x, y, w, active ? PAL.field_fg : PAL.well_fg,
+                   active ? PAL.field_bg : PAL.well_bg, text);
 }
 
 static const char *adlib_type_name(uint8_t t) {
@@ -210,298 +507,389 @@ static const char *adlib_reg_desc(int d) {
 
 static void draw_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_t *ui) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Instrument List  (Ins add, Del clr, Ctrl+Del del, Ctrl+A AdLib, Ctrl+L lib)");
+    ui_draw_text(r, 2, 15, PAL.panel_fg, PAL.panel, "No Name                          Typ Vl C2Spd");
+    ui_draw_text(r, 51, 15, PAL.panel_fg, PAL.panel, "Parameters");
+
+    ui_draw_well(r, 5, 17, 44, 30, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
     int insn = doc ? doc->ins_num : 0;
-    int top = ui->ins_row - 5;
-    if (top > insn - 10) top = insn - 10;
+    int top = ui->ins_row - 10;
+    if (top > insn - 30) top = insn - 30;
     if (top < 0) top = 0;
-    for (int i = 0; i < 10; i++) {
+
+    for (int i = 0; i < 30; i++) {
         int ins = top + i + 1;
-        if (!doc || ins > insn) break;
+        snprintf(line, sizeof(line), "%02d", ins <= 99 ? ins : 99);
+        ui_draw_text(r, 2, 17 + i, (ins == ui->ins_row + 1) ? PAL.bevel_hi : PAL.panel_fg, PAL.panel, line);
+        if (!doc || ins > insn) continue;
+        st3_ins_info_t row_info;
         const char *nm = st3_doc_instrument_name(doc, ins);
         int t = st3_doc_instrument_type(doc, ins);
+        unsigned vol = 0;
+        unsigned c2 = 0;
+        if (st3_doc_get_instrument(doc, ins, &row_info) == 0) {
+            vol = row_info.vol;
+            c2 = row_info.c2spd;
+        }
         const char *ts = (t == 1) ? "SMP" : (t >= 2 && t <= 7) ? adlib_type_name((uint8_t)t) : "---";
-        snprintf(line, sizeof(line), " %02d %-3s %.56s", ins, ts, nm ? nm : "");
-        SDL_Color cbg = (ins == ui->ins_row + 1) ? PAL.curbg : PAL.bg;
-        ui_draw_text(r, 2, 6 + i, ins == ui->ins_row + 1 ? PAL.hi : PAL.fg, cbg, line);
+        snprintf(line, sizeof(line), "%-28.28s %-3s %02u %5u", nm ? nm : "", ts, vol, c2);
+        bool selected = (ins == ui->ins_row + 1);
+        ui_draw_text_n(r, 5, 17 + i, 44, selected ? PAL.field_fg : PAL.well_fg,
+                       selected ? PAL.field_bg : PAL.well_bg, line);
     }
-    ui_draw_hline(r, 16, PAL.dim, PAL.bg);
+
+    /* Right parameter subwindow */
+    ui_draw_well(r, 51, 17, 26, 20, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
     int sel = ui->ins_row + 1;
     st3_ins_info_t info;
     if (doc && sel >= 1 && sel <= insn && st3_doc_get_instrument(doc, sel, &info) == 0) {
         char fb[48];
+        snprintf(fb, sizeof(fb), "Slot %02d: %.17s", sel, info.name);
+        ui_draw_text_n(r, 52, 18, 24, PAL.well_hi, PAL.well_bg, fb);
         if (info.type == 1) {
-            ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "PCM Params (Lt/Rt field, +/- edit, Shift coarse, T play, Sh+T loop, . stop):");
-            snprintf(fb, sizeof(fb), "Vol:%02u", info.vol);
-            draw_ins_field(r, 2, 18, ui->ins_field == 0, fb);
-            snprintf(fb, sizeof(fb), "C2Spd:%5u", info.c2spd);
-            draw_ins_field(r, 10, 18, ui->ins_field == 1, fb);
-            snprintf(fb, sizeof(fb), "Loop:%s", (info.flags & 1u) ? "ON " : "OFF");
-            draw_ins_field(r, 23, 18, ui->ins_field == 2, fb);
-            snprintf(fb, sizeof(fb), "LBeg:%5u", info.lbeg);
-            draw_ins_field(r, 33, 18, ui->ins_field == 3, fb);
-            snprintf(fb, sizeof(fb), "LEnd:%5u", info.lend);
-            draw_ins_field(r, 45, 18, ui->ins_field == 4, fb);
-            snprintf(fb, sizeof(fb), "Len:%5u", info.length);
-            ui_draw_text(r, 57, 18, PAL.dim, PAL.bg, fb);
-            snprintf(line, sizeof(line), "Slot %02d: %.28s  Flags:%02X", sel, info.name, info.flags);
-            ui_draw_text(r, 2, 19, PAL.dim, PAL.bg, line);
-            ui_draw_text(r, 2, 20, PAL.dim, PAL.bg, "Loop audition: Shift+T starts at LBeg; . or Space stops audition");
+            ui_draw_text_n(r, 52, 19, 24, PAL.well_fg, PAL.well_bg, "Type  : PCM Sample");
+            snprintf(fb, sizeof(fb), "Vol   : %02u / 64", info.vol);
+            draw_ins_field(r, 52, 21, 24, ui->ins_field == 0, fb);
+            snprintf(fb, sizeof(fb), "C2Spd : %5u Hz", info.c2spd);
+            draw_ins_field(r, 52, 22, 24, ui->ins_field == 1, fb);
+            snprintf(fb, sizeof(fb), "Loop  : %s", (info.flags & 1u) ? "ON " : "OFF");
+            draw_ins_field(r, 52, 23, 24, ui->ins_field == 2, fb);
+            snprintf(fb, sizeof(fb), "LBeg  : %6u", info.lbeg);
+            draw_ins_field(r, 52, 24, 24, ui->ins_field == 3, fb);
+            snprintf(fb, sizeof(fb), "LEnd  : %6u", info.lend);
+            draw_ins_field(r, 52, 25, 24, ui->ins_field == 4, fb);
+            snprintf(fb, sizeof(fb), "Length: %6u", info.length);
+            ui_draw_text_n(r, 52, 27, 24, PAL.well_fg, PAL.well_bg, fb);
+            snprintf(fb, sizeof(fb), "Flags : %02X", info.flags);
+            ui_draw_text_n(r, 52, 28, 24, PAL.well_fg, PAL.well_bg, fb);
+            ui_draw_text_n(r, 52, 31, 24, PAL.well_fg, PAL.well_bg, "T play / Sh+T loop");
+            ui_draw_text_n(r, 52, 32, 24, PAL.well_fg, PAL.well_bg, ". or Space stops aud.");
+            ui_draw_text_n(r, 52, 34, 24, PAL.well_fg, PAL.well_bg, "Lt/Rt field  +/- edit");
+            ui_draw_text_n(r, 52, 35, 24, PAL.well_fg, PAL.well_bg, "Shift = coarse step");
         } else if (info.type >= 2 && info.type <= 7) {
             if (info.type == 2) {
-                ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "AdLib Melodic OPL2 (Lt/Rt field, +/- or hex Dxx, T play, . stop):");
+                ui_draw_text_n(r, 52, 19, 24, PAL.well_fg, PAL.well_bg, "Type  : AdLib MEL (2)");
             } else {
-                ui_draw_text(r, 2, 17, PAL.hi, PAL.bg, "AdLib Percussion (ST3.21/st3play does not render AdLib drums 3-7):");
+                snprintf(fb, sizeof(fb), "Type:%u (%s - silent)", info.type, adlib_type_name(info.type));
+                ui_draw_text_n(r, 52, 19, 24, PAL.err_fg, PAL.well_bg, fb);
+                ui_draw_text_n(r, 52, 20, 24, PAL.well_fg, PAL.well_bg, "ST3.21 drums 3-7 muted");
             }
-            snprintf(fb, sizeof(fb), "Vol:%02u", info.vol);
-            draw_ins_field(r, 2, 18, ui->ins_field == 0, fb);
-            snprintf(fb, sizeof(fb), "C2Spd:%5u", info.c2spd);
-            draw_ins_field(r, 10, 18, ui->ins_field == 1, fb);
-            if (info.type == 2) {
-                if (ui->ins_field >= 2 && ui->ins_field <= 13) {
-                    int d = ui->ins_field - 2;
-                    snprintf(line, sizeof(line), "Type:2 (MEL)  D%02X: %s", d, adlib_reg_desc(d));
-                } else {
-                    snprintf(line, sizeof(line), "Type:2 (MEL)");
-                }
-            } else {
-                snprintf(line, sizeof(line), "Type:%u (%s - silent in ST3.21)", info.type, adlib_type_name(info.type));
-            }
-            ui_draw_text(r, 24, 18, PAL.dim, PAL.bg, line);
+            snprintf(fb, sizeof(fb), "Vol   : %02u", info.vol);
+            draw_ins_field(r, 52, 21, 24, ui->ins_field == 0, fb);
+            snprintf(fb, sizeof(fb), "C2Spd : %5u", info.c2spd);
+            draw_ins_field(r, 52, 22, 24, ui->ins_field == 1, fb);
             for (int d = 0; d < 6; d++) {
                 snprintf(fb, sizeof(fb), "D%02X:%02X", d, info.adlib[d]);
-                draw_ins_field(r, 2 + d * 8, 19, ui->ins_field == 2 + d, fb);
+                draw_ins_field(r, 52, 24 + d, 11, ui->ins_field == 2 + d, fb);
                 snprintf(fb, sizeof(fb), "D%02X:%02X", d + 6, info.adlib[d + 6]);
-                draw_ins_field(r, 2 + d * 8, 20, ui->ins_field == 8 + d, fb);
+                draw_ins_field(r, 64, 24 + d, 11, ui->ins_field == 8 + d, fb);
             }
+            if (ui->ins_field >= 2 && ui->ins_field <= 13) {
+                int d = ui->ins_field - 2;
+                snprintf(fb, sizeof(fb), "D%02X: %s", d, adlib_reg_desc(d));
+                ui_draw_text_n(r, 52, 31, 24, PAL.well_hi, PAL.well_bg, fb);
+            }
+            ui_draw_text_n(r, 52, 33, 24, PAL.well_fg, PAL.well_bg, "+/- or hex edits Dxx");
+            ui_draw_text_n(r, 52, 34, 24, PAL.well_fg, PAL.well_bg, "T play / . stop aud.");
         } else {
-            ui_draw_text(r, 2, 18, PAL.dim, PAL.bg, "Empty slot (Ctrl+A init AdLib, Ctrl+L load sample from F4).");
+            ui_draw_text_n(r, 52, 21, 24, PAL.well_fg, PAL.well_bg, "Empty slot.");
+            ui_draw_text_n(r, 52, 23, 24, PAL.well_fg, PAL.well_bg, "Ctrl+A init AdLib");
+            ui_draw_text_n(r, 52, 24, 24, PAL.well_fg, PAL.well_bg, "Ctrl+L load sample (F4)");
         }
     } else {
-        ui_draw_text(r, 2, 18, PAL.dim, PAL.bg, "No instruments (Ins add, Ctrl+A init AdLib, Ctrl+L load sample).");
+        ui_draw_text_n(r, 52, 21, 24, PAL.well_fg, PAL.well_bg, "No instruments.");
+        ui_draw_text_n(r, 52, 23, 24, PAL.well_fg, PAL.well_bg, "Ins    add slot");
+        ui_draw_text_n(r, 52, 24, 24, PAL.well_fg, PAL.well_bg, "Ctrl+A init AdLib");
+        ui_draw_text_n(r, 52, 25, 24, PAL.well_fg, PAL.well_bg, "Ctrl+L load sample");
     }
-    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Enter name  Ins add  Del clr  Ctrl+Del del  T/Sh+T play  . stop  Ctrl+A/L");
+
+    ui_draw_text(r, 51, 39, PAL.panel_fg, PAL.panel, "Keys:");
+    ui_draw_text(r, 51, 40, PAL.bevel_hi, PAL.panel, "Enter    rename slot");
+    ui_draw_text(r, 51, 41, PAL.bevel_hi, PAL.panel, "Ins      add slot");
+    ui_draw_text(r, 51, 42, PAL.bevel_hi, PAL.panel, "Del      clear slot");
+    ui_draw_text(r, 51, 43, PAL.bevel_hi, PAL.panel, "Ctrl+Del delete + remap");
+    ui_draw_text(r, 51, 44, PAL.bevel_hi, PAL.panel, "Ctrl+A   init AdLib");
+    ui_draw_text(r, 51, 45, PAL.bevel_hi, PAL.panel, "Ctrl+L   open F4 library");
+    ui_draw_text(r, 51, 46, PAL.bevel_hi, PAL.panel, "T/Sh+T   play / loop");
+    ui_draw_text(r, 2, 48, PAL.panel_dim, PAL.panel, "Up/Down slot  Lt/Rt param  +/- edit (Shift=coarse)  . or Space stop");
 }
 
-static void draw_browser_entries(SDL_Renderer *r, const ui_browser_t *b, int x, int y, int rows, int name_w, SDL_Color bg) {
+static void draw_browser_entries(SDL_Renderer *r, const ui_browser_t *b, int x, int y,
+                                 int rows, int name_w, SDL_Color bg, SDL_Color fg,
+                                 SDL_Color dir_fg, SDL_Color sel_fg, SDL_Color sel_bg) {
+    char line[128];
     for (int i = 0; i < rows; i++) {
         int idx = b->top + i;
         if (idx >= b->count) break;
         const ui_browser_entry_t *e = &b->entries[idx];
-        char line[128];
         if (e->is_dir) {
-            snprintf(line, sizeof(line), " %-*.*s  <DIR>", name_w, name_w, e->name);
+            snprintf(line, sizeof(line), " %-*.*s  <DIR> ", name_w, name_w, e->name);
         } else {
             snprintf(line, sizeof(line), " %-*.*s %7u", name_w, name_w, e->name, e->size);
         }
         bool sel = (idx == b->sel);
-        ui_draw_text(r, x, y + i, sel ? PAL.hi : (e->is_dir ? PAL.hi : PAL.fg), sel ? PAL.curbg : bg, line);
+        ui_draw_text_n(r, x, y + i, name_w + 9, sel ? sel_fg : (e->is_dir ? dir_fg : fg),
+                       sel ? sel_bg : bg, line);
     }
 }
 
 static void draw_library_page(SDL_Renderer *r, const ui_t *ui) {
     char line[128];
-    snprintf(line, sizeof(line), "Instrument Library (F4)  -> Target Slot: %02d  (.wav/.smp)", ui->cur_ins);
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, line);
-    snprintf(line, sizeof(line), "Dir: %.72s", ui->lib_browser.dir);
-    ui_draw_text(r, 2, 6, PAL.dim, PAL.bg, line);
-    ui_draw_hline(r, 7, PAL.dim, PAL.bg);
-    draw_browser_entries(r, &ui->lib_browser, 2, 8, 13, 56, PAL.bg);
+    ui_draw_well(r, 3, 16, 74, 2, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    snprintf(line, sizeof(line), "Target Slot: %02d  (.wav / .smp)   [Left/Right change slot]", ui->cur_ins);
+    ui_draw_text_n(r, 4, 16, 72, PAL.well_hi, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Dir: %.67s", ui->lib_browser.dir);
+    ui_draw_text_n(r, 4, 17, 72, PAL.well_fg, PAL.well_bg, line);
+
+    ui_draw_well(r, 3, 20, 74, UI_LIB_VISIBLE_ROWS, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    draw_browser_entries(r, &ui->lib_browser, 3, 20, UI_LIB_VISIBLE_ROWS, 63,
+                         PAL.well_bg, PAL.well_fg, PAL.well_hi, PAL.field_fg, PAL.field_bg);
+
     if (ui->lib_browser.status[0]) {
-        ui_draw_text(r, 2, 21, PAL.hi, PAL.bg, ui->lib_browser.status);
+        ui_draw_text_n(r, 3, 45, 74, PAL.panel_fg, PAL.panel, ui->lib_browser.status);
     }
-    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Up/Dn/Pg move  Enter open/load  Bksp up  R refresh  Lt/Rt target slot");
+    ui_draw_text(r, 3, 48, PAL.panel_dim, PAL.panel,
+                 "Up/Dn/Pg move  Enter open/load  Bksp up  R refresh  Lt/Rt target slot");
 }
 
 static void draw_info_page(SDL_Renderer *r, const st3_doc_t *doc, const char *loaded_path) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Info / Song");
+    ui_draw_well(r, 3, 16, 74, 28, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_text(r, 5, 18, PAL.well_hi, PAL.well_bg, "Module Information");
     if (doc) {
-        snprintf(line, sizeof(line), "Name: %.28s", doc->name);
-        ui_draw_text(r, 2, 7, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "File: %.64s", loaded_path ? loaded_path : "(none)");
-        ui_draw_text(r, 2, 8, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "Orders: %d   Patterns: %d   Instruments: %d", doc->ord_num, doc->pat_num, doc->ins_num);
-        ui_draw_text(r, 2, 9, PAL.fg, PAL.bg, line);
-        snprintf(line, sizeof(line), "Init Speed: %d   Init Tempo: %d   Global Vol: %02X", doc->init_speed, doc->init_tempo, doc->global_vol);
-        ui_draw_text(r, 2, 10, PAL.fg, PAL.bg, line);
-        ui_draw_text(r, 2, 12, PAL.dim, PAL.bg, "S3M reference behavior: ST3.DOC/TECH.DOC; ARMANI.S3M loops infinitely.");
+        snprintf(line, sizeof(line), "Song Name   : %.28s", doc->name);
+        ui_draw_text_n(r, 5, 20, 70, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "File        : %.56s", loaded_path ? loaded_path : "(none)");
+        ui_draw_text_n(r, 5, 22, 70, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Orders      : %d   Patterns: %d   Instruments: %d",
+                 doc->ord_num, doc->pat_num, doc->ins_num);
+        ui_draw_text_n(r, 5, 24, 70, PAL.well_fg, PAL.well_bg, line);
+        snprintf(line, sizeof(line), "Init Speed  : %d   Init Tempo: %d   Global Vol: %02X",
+                 doc->init_speed, doc->init_tempo, doc->global_vol);
+        ui_draw_text_n(r, 5, 26, 70, PAL.well_fg, PAL.well_bg, line);
+        ui_draw_text_n(r, 5, 29, 70, PAL.well_hi, PAL.well_bg,
+                       "Reference: ST3.DOC / TECH.DOC; ARMANI.S3M loops infinitely.");
+        ui_draw_text_n(r, 5, 31, 70, PAL.well_fg, PAL.well_bg,
+                       "Live VU equalizers, Track-5/8/18, ChannelScope, SOutputScope,");
+        ui_draw_text_n(r, 5, 32, 70, PAL.well_fg, PAL.well_bg,
+                       "NoteSpectrum, NoteDots8, and Values are scheduled in Phase 9.");
     } else {
-        ui_draw_text(r, 2, 7, PAL.dim, PAL.bg, "No module loaded.");
+        ui_draw_text(r, 5, 20, PAL.well_fg, PAL.well_bg, "No module loaded.");
     }
+    ui_draw_text(r, 3, 48, PAL.panel_dim, PAL.panel,
+                 "F5/Shift+F5 play song  F6 pat loop  F7 mark/cur  F8 stop  Space pause");
 }
 
 static void draw_status_page(SDL_Renderer *r, const st3_engine_state_t *st) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Status Screen (F9)");
-    snprintf(line, sizeof(line), "Audio: %s  Device: %s", st3_engine_last_error(), st3_audio_device_name());
-    ui_draw_text(r, 2, 7, PAL.fg, PAL.bg, line);
-    snprintf(line, sizeof(line), "Mix rate: %d  Buffer: %d  PCM:%d  OPL:%d", st->mix_rate, st->mix_buffer_frames, st->pcm_voices, st->opl_voices);
-    ui_draw_text(r, 2, 8, PAL.fg, PAL.bg, line);
-    snprintf(line, sizeof(line), "Soundcard: %s (pref: %s)",
+    ui_draw_well(r, 3, 16, 74, 24, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_text(r, 5, 18, PAL.well_hi, PAL.well_bg, "Engine & Audio Status (F9)");
+    snprintf(line, sizeof(line), "Audio       : %s", st3_engine_last_error());
+    ui_draw_text_n(r, 5, 20, 70, PAL.well_fg, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Device      : %.56s", st3_audio_device_name());
+    ui_draw_text_n(r, 5, 22, 70, PAL.well_fg, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Mix rate    : %d Hz   Buffer: %d frames", st->mix_rate, st->mix_buffer_frames);
+    ui_draw_text_n(r, 5, 24, 70, PAL.well_fg, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Voices      : PCM %d   OPL %d", st->pcm_voices, st->opl_voices);
+    ui_draw_text_n(r, 5, 26, 70, PAL.well_fg, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Soundcard   : %s (pref: %s)",
              st3_config_soundcard_name(st->soundcard),
              st3_config_soundcard_name(st->soundcard_pref));
-    ui_draw_text(r, 2, 9, PAL.fg, PAL.bg, line);
-    snprintf(line, sizeof(line), "Playback: %s%s  Order:%03d Pat:%03d Row:%02d",
-             st->playing ? (st->pattern_loop ? "PLAY/PAT" : "PLAY") : "STOP",
+    ui_draw_text_n(r, 5, 28, 70, PAL.well_fg, PAL.well_bg, line);
+    snprintf(line, sizeof(line), "Playback    : %s%s  Order:%03d Pat:%03d Row:%02d",
+             st->playing ? (st->pattern_loop ? "PLAY/PAT" : "PLAY")
+                         : (st->auditioning ? "AUD" : "STOP"),
              st->paused ? "/PAUSE" : "", st->order, st->pattern, st->row);
-    ui_draw_text(r, 2, 10, PAL.fg, PAL.bg, line);
-    ui_draw_text(r, 2, 12, PAL.dim, PAL.bg, "Shift+F9 for Setup screen (soundcard/rate/palette/font/scale/save).");
+    ui_draw_text_n(r, 5, 30, 70, PAL.well_hi, PAL.well_bg, line);
+    ui_draw_text_n(r, 5, 34, 70, PAL.well_fg, PAL.well_bg,
+                   "Press Shift+F9 for Configuration (soundcard/rate/palette/font/scale/save).");
+    ui_draw_text(r, 3, 48, PAL.panel_dim, PAL.panel,
+                 "1-8 select audio device   Shift+F9 configuration");
 }
 
 static void draw_setup_row(SDL_Renderer *r, int row_y, bool selected, const char *text) {
-    char pad[78];
-    snprintf(pad, sizeof(pad), "%-76.76s", text);
-    ui_draw_text(r, 2, row_y, selected ? PAL.hi : PAL.fg, selected ? PAL.curbg : PAL.bg, pad);
+    char pad[72];
+    snprintf(pad, sizeof(pad), "%-70.70s", text);
+    ui_draw_text_n(r, 5, row_y, 70, selected ? PAL.field_fg : PAL.well_fg,
+                   selected ? PAL.field_bg : PAL.well_bg, pad);
 }
 
 static void draw_setup_page(SDL_Renderer *r, const st3_engine_state_t *st, const ui_t *ui) {
     char line[128];
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Setup Screen (Shift+F9)  [S save config, R defaults]");
+    ui_draw_text(r, 4, 15, PAL.panel_fg, PAL.panel, "Cross-Platform Audio & Display Settings");
+    ui_draw_well(r, 4, 17, 72, 12, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
 
     snprintf(line, sizeof(line), " Soundcard : %-6s  (active: %s)",
              st3_config_soundcard_name(ui->cfg.soundcard),
              st3_config_soundcard_name(st->soundcard));
-    draw_setup_row(r, 7, ui->setup_row == 0, line);
+    draw_setup_row(r, 18, ui->setup_row == 0, line);
 
     snprintf(line, sizeof(line), " Mix Rate  : %d Hz  (active: %d Hz)",
              ui->cfg.mix_rate, st->mix_rate);
-    draw_setup_row(r, 8, ui->setup_row == 1, line);
+    draw_setup_row(r, 19, ui->setup_row == 1, line);
 
     snprintf(line, sizeof(line), " Buffer    : %d frames", ui->cfg.mix_buffer_frames);
-    draw_setup_row(r, 9, ui->setup_row == 2, line);
+    draw_setup_row(r, 20, ui->setup_row == 2, line);
 
     snprintf(line, sizeof(line), " Palette   : %s", st3_config_palette_name(ui->cfg.palette));
-    draw_setup_row(r, 10, ui->setup_row == 3, line);
+    draw_setup_row(r, 21, ui->setup_row == 3, line);
 
-    snprintf(line, sizeof(line), " Font      : %s", ui->cfg.font_bold ? "5x7 Bold" : "5x7 Thin");
-    draw_setup_row(r, 11, ui->setup_row == 4, line);
+    snprintf(line, sizeof(line), " Font      : %s", ui->cfg.font_bold ? "8x8 Bold" : "8x8 Thin");
+    draw_setup_row(r, 22, ui->setup_row == 4, line);
 
     snprintf(line, sizeof(line), " Win Scale : %dx (%dx%d)",
              ui->cfg.window_scale,
              UI_COLS * UI_CW * ui->cfg.window_scale,
              UI_ROWS * UI_CH * ui->cfg.window_scale);
-    draw_setup_row(r, 12, ui->setup_row == 5, line);
+    draw_setup_row(r, 23, ui->setup_row == 5, line);
 
-    ui_draw_hline(r, 13, PAL.dim, PAL.bg);
-    snprintf(line, sizeof(line), "Audio device (0=default, 1-8 select): %.40s", st3_audio_device_name());
-    ui_draw_text(r, 2, 14, PAL.hi, PAL.bg, line);
+    ui_draw_text_n(r, 5, 26, 70, PAL.well_fg, PAL.well_bg,
+                   " (13-color RGB 0..63 editor, dirs & Editing Chords: Phase 7)");
+
+    ui_draw_text(r, 4, 31, PAL.panel_fg, PAL.panel, "Audio Output Device (0=default, 1-8 select)");
+    ui_draw_well(r, 4, 33, 72, 9, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    snprintf(line, sizeof(line), "Active: %.62s", st3_audio_device_name());
+    ui_draw_text_n(r, 5, 34, 70, PAL.well_hi, PAL.well_bg, line);
     int ndev = st3_audio_num_devices();
     for (int i = 0; i < ndev && i < 6; i++) {
         const char *dn = st3_audio_device_name_at(i);
-        snprintf(line, sizeof(line), " %d. %.70s", i + 1, dn ? dn : "?");
-        ui_draw_text(r, 2, 15 + i, PAL.fg, PAL.bg, line);
+        snprintf(line, sizeof(line), " %d. %.66s", i + 1, dn ? dn : "?");
+        ui_draw_text_n(r, 5, 35 + i, 70, PAL.well_fg, PAL.well_bg, line);
     }
-    if (ndev <= 0) ui_draw_text(r, 2, 15, PAL.dim, PAL.bg, " (none reported / dummy driver)");
+    if (ndev <= 0) {
+        ui_draw_text_n(r, 5, 36, 70, PAL.well_fg, PAL.well_bg, " (none reported / dummy driver)");
+    }
+
     if (ui->setup_status[0]) {
-        ui_draw_text(r, 2, 21, PAL.hi, PAL.bg, ui->setup_status);
+        ui_draw_text_n(r, 4, 44, 72, PAL.panel_fg, PAL.panel, ui->setup_status);
     } else {
-        snprintf(line, sizeof(line), "Config: %.68s", ui->cfg_path[0] ? ui->cfg_path : "(default)");
-        ui_draw_text(r, 2, 21, PAL.dim, PAL.bg, line);
+        snprintf(line, sizeof(line), "Config: %.64s", ui->cfg_path[0] ? ui->cfg_path : "(default)");
+        ui_draw_text_n(r, 4, 44, 72, PAL.panel_dim, PAL.panel, line);
     }
-    ui_draw_text(r, 2, 22, PAL.dim, PAL.bg, "Up/Dn select  Lt/Rt/Enter change  0/1-8 device  S save  R defaults");
+    ui_draw_text(r, 3, 48, PAL.panel_dim, PAL.panel,
+                 "Up/Dn select  Lt/Rt/Enter change  0/1-8 device  S save  R defaults");
 }
 
 static void draw_help_page(SDL_Renderer *r) {
-    ui_draw_text(r, 2, 5, PAL.hi, PAL.bg, "Quick Help");
-    ui_draw_text(r, 2, 7, PAL.fg, PAL.bg, "F1 Orders  F2 Pattern  F3 Instruments  F4 Library  F5 Info  F9 Status  Shift+F9 Setup");
-    ui_draw_text(r, 2, 8, PAL.fg, PAL.bg, "F5/Sh+F5 play song  F6 pat loop  Sh+F6 from ord  F7 mark/cur  Sh+F7 mark  F8 stop");
-    ui_draw_text(r, 2, 9, PAL.fg, PAL.bg, "Space pause/stop aud  Esc menu(N/L/S/W/E/Q)  Ctrl+Q quit  Ctrl+S/W/R/E");
-    ui_draw_text(r, 2, 10, PAL.fg, PAL.bg, "F2: qwerty note(+audition), . cut, A-Z cmd, [/] pat, Ctrl+Ins/Del pat, Alt+D clone");
-    ui_draw_text(r, 2, 11, PAL.fg, PAL.bg, "F2 blk: Alt+B beg E end U unmark C copy O paste P mix Z clr Q/A +/-1 semi");
-    ui_draw_text(r, 2, 12, PAL.fg, PAL.bg, "F2 ch: Alt+M/F9 mute  Alt+S/F10 solo  Alt+0 unmute  Tab ch  F11/12 oct  +/- step");
-    ui_draw_text(r, 2, 13, PAL.fg, PAL.bg, "F3: Enter name Ins add Del clr Ctrl+Del del T/Sh+T play/loop . stop Ctrl+A/L");
-    ui_draw_text(r, 2, 14, PAL.fg, PAL.bg, "F4: Up/Dn/Pg move  Enter open/load .wav/.smp  Bksp up  R refresh  Lt/Rt slot");
-    ui_draw_text(r, 2, 15, PAL.fg, PAL.bg, "Edit: Ctrl+Z undo  Ctrl+Y redo  Ctrl+N new song  Ctrl+Shift+N name  Ctrl+P length");
-    ui_draw_text(r, 2, 16, PAL.fg, PAL.bg, "F1: Enter open pat, Ins/Del order, S/s spd T/t tmp G/g gvol (Shift=+), hex edit");
-    ui_draw_text(r, 2, 17, PAL.fg, PAL.bg, "Shift+F9 Setup: Soundcard/Rate/Buffer/Palette/Font/Scale  0/1-8 dev  S save");
+    ui_draw_well(r, 3, 16, 74, 30, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    ui_draw_text(r, 5, 18, PAL.well_hi, PAL.well_bg, "Quickhelp — Keys Summary");
+    ui_draw_text(r, 5, 20, PAL.well_fg, PAL.well_bg, "Screens : F1 Orders  F2 Pattern  F3 Instruments  F4 Library");
+    ui_draw_text(r, 5, 21, PAL.well_fg, PAL.well_bg, "          F5 Info    F9 Status   Shift+F9 Setup  F10 Help");
+    ui_draw_text(r, 5, 23, PAL.well_fg, PAL.well_bg, "Playback: F5/Sh+F5 song   F6 pat loop   Sh+F6 from order");
+    ui_draw_text(r, 5, 24, PAL.well_fg, PAL.well_bg, "          F7 mark/cur     Sh+F7 mark    F8 stop   Space pause");
+    ui_draw_text(r, 5, 26, PAL.well_fg, PAL.well_bg, "Files   : Esc menu (N/L/S/W/E/Q)   Ctrl+R load   Ctrl+N new");
+    ui_draw_text(r, 5, 27, PAL.well_fg, PAL.well_bg, "          Ctrl+S save   Ctrl+W SaveAs   Ctrl+E Export WAV");
+    ui_draw_text(r, 5, 28, PAL.well_fg, PAL.well_bg, "          Ctrl+Shift+N song name   Ctrl+P approx len   Ctrl+Q quit");
+    ui_draw_text(r, 5, 30, PAL.well_fg, PAL.well_bg, "Edit    : Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo");
+    ui_draw_text(r, 5, 32, PAL.well_fg, PAL.well_bg, "F1      : Enter open pat   Ins/Del order   S/s spd  T/t tmp  G/g gvol");
+    ui_draw_text(r, 5, 34, PAL.well_fg, PAL.well_bg, "F2      : QWERTY note (+aud)  . cut  A-Z cmd  [/] pat  Tab ch");
+    ui_draw_text(r, 5, 35, PAL.well_fg, PAL.well_bg, "          F11/F12 oct  +/- step  Ctrl+Ins/Del pat  Alt+D clone");
+    ui_draw_text(r, 5, 36, PAL.well_fg, PAL.well_bg, "F2 blk  : Alt+B beg  E end  U unmark  C copy  O paste  P mix");
+    ui_draw_text(r, 5, 37, PAL.well_fg, PAL.well_bg, "          Alt+Z clr  Q/A +/-1 semi   Alt+M/F9 mute  S/F10 solo  0 all");
+    ui_draw_text(r, 5, 39, PAL.well_fg, PAL.well_bg, "F3      : Enter name  Ins add  Del clr  Ctrl+Del del+remap");
+    ui_draw_text(r, 5, 40, PAL.well_fg, PAL.well_bg, "          Ctrl+A AdLib  Ctrl+L F4 lib  T/Sh+T play/loop  . stop");
+    ui_draw_text(r, 5, 42, PAL.well_fg, PAL.well_bg, "F4      : Up/Dn/Pg move  Enter open/load .wav/.smp  Bksp up  R refresh");
+    ui_draw_text(r, 5, 44, PAL.well_fg, PAL.well_bg, "Sh+F9   : Soundcard / Rate / Buffer / Palette / Font / Scale / S save");
+    ui_draw_text(r, 3, 48, PAL.panel_dim, PAL.panel, "Esc or F1-F9 to return");
 }
 
 static void draw_file_dialog(SDL_Renderer *r, const ui_t *ui) {
-    for (int y = 5; y <= 20; y++) {
-        for (int x = 6; x <= 73; x++) ui_draw_char(r, x, y, ' ', PAL.hi, PAL.menubg);
-    }
-    const char *title = (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M)   ? " Save S3M As "
-                      : (ui->file_dialog.mode == UI_BROWSE_EXPORT_WAV) ? " Export WAV "
-                      : (ui->file_dialog.mode == UI_BROWSE_SAMPLES)    ? " Load Sample (.wav/.smp) "
-                      : " Load S3M Module ";
-    ui_draw_text(r, 8, 5, PAL.hi, PAL.menubg, title);
+    ui_draw_bevel_frame(r, 5, 14, 70, 31, PAL.menu_bg, PAL.bevel_hi, PAL.bevel_lo, false, 2);
+    const char *title = (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M)   ? "Save S3M As"
+                      : (ui->file_dialog.mode == UI_BROWSE_EXPORT_WAV) ? "Export WAV"
+                      : (ui->file_dialog.mode == UI_BROWSE_SAMPLES)    ? "Load Sample (.wav/.smp)"
+                      : "Load S3M Module";
+    ui_draw_text(r, 7, 15, PAL.bevel_hi, PAL.menu_bg, title);
+
+    ui_draw_well(r, 7, 17, 66, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
     char line[128];
-    snprintf(line, sizeof(line), "Dir: %.58s", ui->file_dialog.dir);
-    ui_draw_text(r, 8, 6, PAL.dim, PAL.menubg, line);
-    draw_browser_entries(r, &ui->file_dialog, 8, 8, 11, 52, PAL.menubg);
+    snprintf(line, sizeof(line), "Dir: %.60s", ui->file_dialog.dir);
+    ui_draw_text_n(r, 7, 17, 66, PAL.well_hi, PAL.well_bg, line);
+
+    ui_draw_well(r, 7, 19, 66, UI_DIALOG_VISIBLE_ROWS, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    draw_browser_entries(r, &ui->file_dialog, 7, 19, UI_DIALOG_VISIBLE_ROWS, 55,
+                         PAL.well_bg, PAL.well_fg, PAL.well_hi, PAL.field_fg, PAL.field_bg);
+
     if (ui->file_dialog.mode == UI_BROWSE_SAVE_S3M) {
-        ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/save  N filename  T path  Bksp up  Esc cancel");
+        ui_draw_text(r, 7, 42, PAL.panel_fg, PAL.menu_bg, "Enter open/save  N filename  T path  Bksp up  Esc cancel");
     } else if (ui->file_dialog.mode == UI_BROWSE_EXPORT_WAV) {
-        ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/export  N filename  T path  Bksp up  Esc cancel");
+        ui_draw_text(r, 7, 42, PAL.panel_fg, PAL.menu_bg, "Enter open/export  N filename  T path  Bksp up  Esc cancel");
     } else {
-        ui_draw_text(r, 8, 19, PAL.dim, PAL.menubg, "Enter open/load  T path prompt  Bksp up  Esc cancel");
+        ui_draw_text(r, 7, 42, PAL.panel_fg, PAL.menu_bg, "Enter open/load  T path prompt  Bksp up  Esc cancel");
+    }
+    if (ui->file_dialog.status[0]) {
+        ui_draw_text_n(r, 7, 43, 66, PAL.bevel_hi, PAL.menu_bg, ui->file_dialog.status);
     }
 }
 
-static void draw_footer_and_menu(SDL_Renderer *r, const ui_t *ui) {
+static void draw_menu_overlay(SDL_Renderer *r, const ui_t *ui) {
+    static const char *ITEMS[6] = {
+        "N  New song",
+        "L  Load module...",
+        "S  Save module",
+        "W  Save module as...",
+        "E  Export WAV...",
+        "Q  Quit",
+    };
+    ui_draw_bevel_frame(r, 20, 15, 36, 19, PAL.menu_bg, PAL.bevel_hi, PAL.bevel_lo, false, 2);
+    ui_draw_text(r, 22, 16, PAL.bevel_hi, PAL.menu_bg, "Scream Tracker 3 Clone");
+    for (int i = 0; i < 6; i++) {
+        int by = 18 + i * 2;
+        bool sel = (ui->menu_sel == i);
+        /* Outer 1px bevel keeps 1-row button text completely unclipped */
+        ui_draw_well(r, 22, by, 32, 1,
+                     sel ? PAL.menu_sel : PAL.menu_bg,
+                     sel ? PAL.bevel_hi : PAL.bevel_lo,
+                     sel ? PAL.bevel_lo : PAL.bevel_hi);
+        ui_draw_text_n(r, 24, by, 28,
+                       sel ? PAL.bevel_hi : PAL.panel_fg,
+                       sel ? PAL.menu_sel : PAL.menu_bg,
+                       ITEMS[i]);
+    }
+    ui_draw_text(r, 22, 31, PAL.panel_dim, PAL.menu_bg, "Enter select  N/L/S/W/E/Q  Esc");
+}
+
+static void draw_footer_and_overlays(SDL_Renderer *r, const ui_t *ui) {
     if (ui->input_active) {
         char p[400];
         snprintf(p, sizeof(p), "%s: %s_", ui->input_prompt, ui->input_buf);
-        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, p);
-    } else if (ui->file_dialog.open) {
-        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg,
-                     ui->file_dialog.status[0] ? ui->file_dialog.status : "File Dialog (Esc cancel)");
-    } else if (ui->menu_open) {
-        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, "MENU: N New  L Load  S Save  W SaveAs  E WAV  Q Quit  Esc close");
-    } else if (ui->notice[0]) {
-        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, UI_ROWS - 2, ' ', PAL.hi, PAL.barbg);
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.hi, PAL.barbg, ui->notice);
-    } else {
-        ui_draw_text(r, 0, UI_ROWS - 2, PAL.dim, PAL.bg,
-                     "F1-5/9/10 pages  F5-7 play F8 stop Space pause Esc menu Ctrl+S/W save Ctrl+Q quit");
+        ui_draw_well(r, 2, 47, 76, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+        ui_draw_text_n(r, 2, 47, 76, PAL.well_white, PAL.well_bg, p);
     }
 
     if (ui->file_dialog.open) {
         draw_file_dialog(r, ui);
     } else if (ui->menu_open) {
-        for (int y = 6; y <= 16; y++) {
-            for (int x = 22; x <= 58; x++) ui_draw_char(r, x, y, ' ', PAL.hi, PAL.menubg);
-        }
-        ui_draw_text(r, 24, 6, PAL.hi, PAL.menubg, " ST3 Clone Main Menu ");
-        ui_draw_text(r, 24, 8,  ui->menu_sel == 0 ? PAL.hi : PAL.fg, ui->menu_sel == 0 ? PAL.curbg : PAL.menubg, " N  New song          ");
-        ui_draw_text(r, 24, 9,  ui->menu_sel == 1 ? PAL.hi : PAL.fg, ui->menu_sel == 1 ? PAL.curbg : PAL.menubg, " L  Load module...    ");
-        ui_draw_text(r, 24, 10, ui->menu_sel == 2 ? PAL.hi : PAL.fg, ui->menu_sel == 2 ? PAL.curbg : PAL.menubg, " S  Save module       ");
-        ui_draw_text(r, 24, 11, ui->menu_sel == 3 ? PAL.hi : PAL.fg, ui->menu_sel == 3 ? PAL.curbg : PAL.menubg, " W  Save module as... ");
-        ui_draw_text(r, 24, 12, ui->menu_sel == 4 ? PAL.hi : PAL.fg, ui->menu_sel == 4 ? PAL.curbg : PAL.menubg, " E  Export WAV...     ");
-        ui_draw_text(r, 24, 13, ui->menu_sel == 5 ? PAL.hi : PAL.fg, ui->menu_sel == 5 ? PAL.curbg : PAL.menubg, " Q  Quit              ");
-        ui_draw_text(r, 24, 15, PAL.dim, PAL.menubg, "Enter select  Esc close");
+        draw_menu_overlay(r, ui);
     }
 }
 
 void ui_draw_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, ui_t *ui, const char *loaded_path) {
     int pal_idx = ui->cfg.palette;
-    if (pal_idx < 0 || pal_idx >= ST3_PALETTE_COUNT) pal_idx = ST3_PALETTE_ST3_BLUE;
+    if (pal_idx < 0 || pal_idx >= ST3_PALETTE_COUNT) pal_idx = ST3_PALETTE_ST3_CLASSIC;
     g_pal = &PALETTES[pal_idx];
     ui_grid_set_bold(ui->cfg.font_bold);
 
-    SDL_SetRenderDrawColor(r, PAL.bg.r, PAL.bg.g, PAL.bg.b, 255);
+    SDL_SetRenderDrawColor(r, PAL.panel.r, PAL.panel.g, PAL.panel.b, 255);
     SDL_RenderClear(r);
-    for (int y = 0; y < UI_ROWS; y++) {
-        for (int x = 0; x < UI_COLS; x++) ui_draw_char(r, x, y, ' ', PAL.fg, PAL.bg);
-    }
 
-    draw_header(r, ui->page, st, doc, loaded_path);
+    /* Outer 2px raised 3D beveled frame */
+    ui_draw_bevel_frame(r, 0, 0, UI_COLS, UI_ROWS, PAL.panel, PAL.bevel_hi, PAL.bevel_lo, false, 2);
+
+    draw_header(r, st, doc, ui, loaded_path);
 
     switch (ui->page) {
-    case UI_PAGE_ORDERS: draw_orders_page(r, st, doc, ui); break;
-    case UI_PAGE_PATTERN: draw_pattern_page(r, st, doc, ui); break;
+    case UI_PAGE_ORDERS:      draw_orders_page(r, st, doc, ui); break;
+    case UI_PAGE_PATTERN:     draw_pattern_page(r, st, doc, ui); break;
     case UI_PAGE_INSTRUMENTS: draw_instruments_page(r, doc, ui); break;
-    case UI_PAGE_LIBRARY: draw_library_page(r, ui); break;
-    case UI_PAGE_INFO: draw_info_page(r, doc, loaded_path); break;
-    case UI_PAGE_STATUS: draw_status_page(r, st); break;
-    case UI_PAGE_HELP: draw_help_page(r); break;
-    case UI_PAGE_SETUP: draw_setup_page(r, st, ui); break;
-    default: ui_draw_text(r, 2, 7, PAL.dim, PAL.bg, "Page not yet implemented."); break;
+    case UI_PAGE_LIBRARY:     draw_library_page(r, ui); break;
+    case UI_PAGE_INFO:        draw_info_page(r, doc, loaded_path); break;
+    case UI_PAGE_STATUS:      draw_status_page(r, st); break;
+    case UI_PAGE_HELP:        draw_help_page(r); break;
+    case UI_PAGE_SETUP:       draw_setup_page(r, st, ui); break;
+    default:
+        ui_draw_text(r, 4, 18, PAL.panel_fg, PAL.panel, "Page not yet implemented.");
+        break;
     }
 
-    draw_footer_and_menu(r, ui);
+    draw_footer_and_overlays(r, ui);
 }

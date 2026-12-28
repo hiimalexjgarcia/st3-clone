@@ -49,7 +49,7 @@ Notes:
 - `F3`: `Enter` rename instrument, `Ins` add instrument, `Del` clear slot, `Ctrl+Del` delete slot (remaps pattern refs), `Ctrl+A` init AdLib synth, `Ctrl+L` open `F4` library, `T` audition `C-4`, `Shift+T` loop audition (starts at `LBeg`), `.`/`Space` stop audition, `Left/Right` select parameter (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd` or labeled AdLib `D00..D0B`; drums `3-7` note ST3.21 silence), `+/-` edit (`Shift` coarse), hex `0-9`/`a-f` edits `Dxx` byte
 - `F4`: `Up/Dn/PgUp/PgDn/Home/End` navigate, `Enter` open dir or load `.wav`/`.smp` sample into target slot, `Bksp` parent dir, `R` refresh, `Left/Right` select target slot
 - `F9`: `1-8` select audio device
-- `Shift+F9` Setup: `Up/Dn` select option (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`), `Left/Right`/`Enter` change, `0` default audio device, `1-8` select audio device, `S` save config, `R` restore defaults
+- `Shift+F9` Setup: `Up/Dn` select option (`Soundcard`, `Mix Rate`, `Buffer`, `Palette` [`ST3 Classic` default, `ST3 Blue`, `Dark Slate`, `Amber CRT`, `Green CRT`], `Font` [`8x8 Thin`/`8x8 Bold`], `Win Scale` [`1x`-`3x` on an 80×50 640×400 grid]), `Left/Right`/`Enter` change, `0` default audio device, `1-8` select audio device, `S` save config, `R` restore defaults
 
 ## Reference / Legal
 
