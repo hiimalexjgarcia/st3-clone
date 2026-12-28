@@ -6,13 +6,22 @@
 
 #include "engine/st3_engine.h"
 
+static void copy_str_trunc(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1u;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static void prompt_open(ui_t *ui, int kind, int ins, const char *prompt, const char *initial) {
     ui->input_active = true;
     ui->input_skip_text = true;
     ui->input_kind = kind;
     ui->input_ins = ins;
-    snprintf(ui->input_prompt, sizeof(ui->input_prompt), "%s", prompt ? prompt : "");
-    snprintf(ui->input_buf, sizeof(ui->input_buf), "%s", initial ? initial : "");
+    copy_str_trunc(ui->input_prompt, sizeof(ui->input_prompt), prompt);
+    copy_str_trunc(ui->input_buf, sizeof(ui->input_buf), initial);
     SDL_StartTextInput();
 }
 
