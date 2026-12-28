@@ -85,7 +85,7 @@ Rules:
 S3M bytes are the stable interchange format between editing and `st3play`.
 
 - **v1 (current)**: `st3_doc_t` owns raw S3M bytes, parsed metadata (including `default_pan`), refreshed parapointers, and unpacked `[pat][64][32]` cells using true S3M sentinels (`0xFF` none, `0xFE` cut). `st3_doc_write_back()` rebuilds a valid paragraph-aligned S3M buffer for save/reload. `st3_doc_load_mem()` and `st3_doc_new_empty()` support in-memory loads and `Ctrl+N`.
-- **v2 optimization**: patch packed pattern/sample metadata in-memory under lock for glitch-free live editing while keeping `st3_doc_write_back()` as source of truth for save/export.
+- **v2 (current)**: non-structural edits (pattern cells, orders, globals, PCM loop/vol/c2spd/name, AdLib `D00..D0B`/vol/c2spd/name) patch `st3play` state in-memory under engine lock without reloading or interrupting playback. Structural edits (pattern/instrument add/clone/delete, sample/AdLib creation, soundcard changes) still rebuild via `st3_doc_write_back()` and reload. `st3_doc_write_back()` remains the source of truth for save/export.
 
 ### 3. GUI System (`src/app/`)
 
@@ -94,14 +94,14 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 | Screen | ST3 key | Notes |
 |---|---|---|
 | Order List / Global Vars | F1 | Orders, `Enter` open pattern, `Ins/Del`, speed/tempo/global vol (`Shift` increments). |
-| Pattern Editor | F2 | 32 channels (4 visible, 13-char cells, active sub-field highlight), qwerty notes, `.` cut, `A-Z` cmd, `[/]`/`Ctrl+Left/Right` pattern switch. |
-| Instrument List | F3 | S3M instruments/samples/AdLib details, `Enter` rename. |
-| Instrument Library | F4 | Stub; navigable file browser planned. |
+| Pattern Editor | F2 | 32 channels (4 visible, 13-char cells, active sub-field highlight, mute marker `*`), qwerty notes with auto-ins & audition, `.` cut, `A-Z` cmd, `[/]`/`Ctrl+Left/Right` switch, `Ctrl+Ins`/`Alt+N` add, `Alt+D` clone, `Ctrl+Del` delete, `Alt+B/E/U/C/O/P/Z/Q/A` block ops, `Alt+M/S/0` mute/solo. |
+| Instrument List | F3 | S3M list + interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and AdLib (`Vol`/`C2Spd`/`D00..D0B`) editor, `Ins` add, `Ctrl+A` init AdLib, `Ctrl+L` open F4 library, `T` audition `C-4`, `Enter` rename. |
+| Instrument Library | F4 | Navigable POSIX file browser (`.wav`/`.smp`) loading into target slot. |
 | Info / Play | F5 / Shift+F5 | Song info and song playback. |
-| Play controls | F6/F7/F8 | From order (pattern-only loop planned) / from mark or cursor / stop. |
-| Status / Setup | F9 / Shift+F9 | Live status and SDL audio device selection (`1-8`). |
+| Play controls | F6/F7/F8 | True pattern-only loop (`F6`), from order (`Shift+F6`), from mark or cursor (`F7`), stop (`F8`). |
+| Status / Setup | F9 / Shift+F9 | Live status and interactive Setup screen (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`, audio device `0/1-8`, save/reset persistent INI config). |
 | Quick Help | F10 | Self-authored key summary matching actual bindings. |
-| Main menu | Esc | Load/save/quit menu; full file dialogs planned. |
+| Main menu / dialogs | Esc | `N`/`L`/`S`/`W`/`Q` menu plus modal Load/Save As file browser (`N` filename, `T` text prompt). |
 
 ### 4. Validation
 
@@ -143,14 +143,15 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 - [x] Instrument list: type/name view, rename prompt.
 - [x] Global/header editing: song name, speed/tempo/global vol edits, save-as.
 - [x] Undo/redo command stack (`Ctrl+Z`/`Ctrl+Y`) for cell, order, and global edits.
-- [x] Live edit while playing: reload frees prior allocations, recovers cleanly from load failures, preserves order/row via `st3_engine_play_at`, tracks explicit pause state, honors soundcard selection, and owns audio device names (`engine_unit` test added; in-memory patching still pending).
+- [x] Live edit while playing: in-memory patching under engine lock for patterns, orders, globals, PCM params/loop unroll, and AdLib `D00..D0B` (with fallback reload for structural edits); `Ctrl+S`/Save As saves without interrupting playback; soundcard preference/reinit preserving mutes (`engine_unit` coverage).
 
 ### Phase 4 — ST3 UI coverage
 
-- [x] F1-F5/F9/F10 pages present and modularized under `src/app/` (`ui_grid`, `ui_state`, `ui_render`, `ui_input`, `main`) with `ui_unit` coverage.
-- [~] Global keys largely implemented per ST3.DOC 3.6 (`F1-F10`, `Shift+F5/F6/F7/F9`, `Space`/`F8`, `Esc` main menu, `Ctrl+R/P/N/W/S/Q/Z/Y`, `Ctrl+Shift+N` song name, mark set/clear); full menu/file-dialog parity pending.
-- [~] Setup screen split from status and includes audio device enumeration/selection; soundcard selector and palette/font/persistent config deferred.
-- [~] Instrument details shown on F3 (sample len/loop/c2/vol/flags; AdLib type/vol/c2); full AdLib/sample editor deferred.
+- [x] F1-F5/F9/F10 pages present and modularized under `src/app/` (`ui_grid`, `ui_state`, `ui_browser`, `ui_render`, `ui_input`, `main`) with `ui_unit` coverage.
+- [x] Core ST3 tracker workflow implemented: true `F6` pattern-only loop, pattern add/clone/delete with order remap, F2 block editing (mark/copy/overwrite-paste/mix-paste/clear/transpose), channel mute/solo/clear, stopped PCM & AdLib note audition.
+- [x] Navigable POSIX file browser (`src/app/ui_browser.{h,c}`) wired into `F4` Instrument Library (`.wav`/`.smp` import) and modal `Esc`/`Ctrl+R`/`Ctrl+W` Load/Save As dialogs (`T` text fallback, `N` Save As filename).
+- [x] `F3` interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and AdLib (`Vol`/`C2Spd`/`D00..D0B`) parameter editor with `Ins` add, `Ctrl+A` AdLib init, `Ctrl+L` open F4 library, and `T` audition.
+- [x] Setup screen (`Shift+F9`) split from status with soundcard selection (GUS/SB Pro/Auto), mix rate/buffer reinit, 4 palettes, thin/bold 5x7 font toggle, window scale (`1x-3x`), audio device selection (`0/1-8`), and persistent INI config (`src/app/ui_config.{h,c}`).
 
 ### Phase 5 — Quality and packaging
 
@@ -171,9 +172,6 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 
 ## Immediate Next Implementation Steps
 
-1. Implement true ST3 `F6` pattern-only loop playback.
-2. Add pattern add/clone/delete and F2 block editing (mark/copy/paste/clear/transpose), plus channel mute/solo and note audition.
-3. Build a navigable file browser for `F4` Library and `Esc` Load/Save dialogs.
-4. Add `F3` sample loading/editing (`.wav`/`.smp`, loop/vol/`c2spd`/flags) and AdLib OPL2 parameter editing.
-5. Expose soundcard selection (GUS/SB Pro/Auto) and persistent config on `Shift+F9`, and patch patterns in-memory under lock for glitch-free live edits.
-6. Fix hardcoded paths in `scripts/capture_st3_dosbox.sh`, capture verified DOSBox ST3.21 screens, and add macOS/Windows CI/packaging jobs.
+1. Expand F3 sample/AdLib editing (sample loop audition, AdLib drum/percussion UI notes, clear/delete instrument, WAV export from GUI).
+2. Add unit/integration coverage for UI input dispatch and more S3M effect parity checks.
+3. Fix hardcoded paths in `scripts/capture_st3_dosbox.sh`, capture verified DOSBox ST3.21 screens, and add macOS/Windows CI/packaging jobs.

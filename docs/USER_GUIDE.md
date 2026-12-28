@@ -25,20 +25,26 @@ ctest --test-dir build --output-on-failure
 
 Notes:
 - `--wav-seconds` defaults to 30. `ARMANI.S3M` loops infinitely; use a fixed window for comparisons.
-- `ST3_AUDIO_DEVICE=name` selects an SDL audio output device at startup.
+- `ST3_AUDIO_DEVICE=name` selects an SDL audio output device at startup (overrides saved config device).
+- Interactive GUI loads/saves config from `ST3_CONFIG_PATH`, else `$XDG_CONFIG_HOME/st3-clone/config.ini`, else `~/.config/st3-clone/config.ini` (not used by `--render-wav` or `--save-s3m`).
 
-## Keys (MVP)
+## Keys
 
-- `F1` Orders/Globals, `F2` Pattern, `F3` Instruments, `F4` Library stub, `F5` Info, `F9` Status, `Shift+F9` Setup, `F10` Help
-- `F5`/`Shift+F5` Play song, `F6` Play (MVP: from current order), `Shift+F6` Play from current order
-- `F7` Play from mark/cursor, `Shift+F7` Set/clear mark, `Space` Pause, `F8` Stop, `Esc` Main menu
-- `Left/Right` Order seek (non-pattern pages), `Home` Restart (non-pattern pages)
-- `Ctrl+R` Load module prompt, `Ctrl+N` New/clear song, `Ctrl+Shift+N` Song name, `Ctrl+S` Save, `Ctrl+W`/`Ctrl+Shift+S` Save As, `Ctrl+Q` Quit
+- `F1` Orders/Globals, `F2` Pattern, `F3` Instruments, `F4` Instrument Library, `F5` Info, `F9` Status, `Shift+F9` Setup, `F10` Help
+- `F5`/`Shift+F5` Play song, `F6` Play current pattern (looped), `Shift+F6` Play from current order
+- `F7` Play from mark/cursor (keeps pattern loop when active), `Shift+F7` Set/clear mark, `Space` Pause, `F8` Stop, `Esc` Main menu (`N` New, `L` Load, `S` Save, `W` Save As, `Q` Quit)
+- `Left/Right` Order seek (non-pattern/instrument/library/setup pages), `Home` Restart (non-pattern/instrument/library/setup pages)
+- `Ctrl+R` Load module dialog, `Ctrl+N` New/clear song, `Ctrl+Shift+N` Song name, `Ctrl+S` Save (without interrupting live playback), `Ctrl+W`/`Ctrl+Shift+S` Save As dialog, `Ctrl+Q` Quit
 - `Ctrl+Z` Undo, `Ctrl+Y` or `Ctrl+Shift+Z` Redo, `Ctrl+P` Approx length (stderr)
-- Pattern (F2): qwerty note (note column), `.` note cut (note column), `A-Z` effect command (command column), hex ins/vol/info, `[/]` or `Ctrl+Left/Right` switch pattern, `Tab`/`Shift+Tab` channel, `F11/F12` octave, `+/-` edit step
-- F1: `Enter` open pattern at order, `Ins/Del` order insert/delete, hex edit, `S/s` speed, `T/t` tempo, `G/g` global volume (`Shift` increments, lowercase decrements)
-- F3: `Enter` rename instrument
-- F9/Shift+F9: `1-8` select audio device
+- File dialogs (`Ctrl+R`/`Ctrl+W`/`Esc`): `Up/Dn/PgUp/PgDn/Home/End` move, `Enter` open dir/select file, `Bksp` parent dir, `R` refresh, `N` filename prompt (Save As), `T` path text prompt, `Esc` cancel
+- Pattern (`F2`): qwerty note (auto-fills active `Ins` when `0` and auditions), `.` note cut, `A-Z` effect command, hex ins/vol/info, `[/]` or `Ctrl+Left/Right` switch pattern, `Ctrl+Ins`/`Alt+N` add pattern, `Alt+D` clone pattern, `Ctrl+Del` delete pattern, `Tab`/`Shift+Tab` channel, `F11/F12` octave, `+/-` edit step (note/order/global/instrument edits patch live in-memory)
+- Pattern blocks (`F2`): `Alt+B` begin, `Alt+E` end, `Alt+U` unmark, `Alt+C` copy, `Alt+O` overwrite paste, `Alt+P` mix paste, `Alt+Z` clear, `Alt+Q` transpose +1 semitone, `Alt+A` transpose -1 semitone
+- Pattern channels (`F2`): `Alt+M`/`Alt+F9` toggle mute, `Alt+S`/`Alt+F10` solo/unsolo channel, `Alt+0` clear all mutes
+- `F1`: `Enter` open pattern at order, `Ins/Del` order insert/delete, hex edit, `S/s` speed, `T/t` tempo, `G/g` global volume (`Shift` increments, lowercase decrements)
+- `F3`: `Enter` rename instrument, `Ins` add instrument, `Ctrl+A` init AdLib synth, `Ctrl+L` open `F4` library, `T` audition `C-4`, `Left/Right` select parameter (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd` or AdLib `D00..D0B`), `+/-` edit (`Shift` coarse), hex `0-9`/`a-f` edits `Dxx` byte
+- `F4`: `Up/Dn/PgUp/PgDn/Home/End` navigate, `Enter` open dir or load `.wav`/`.smp` sample into target slot, `Bksp` parent dir, `R` refresh, `Left/Right` select target slot
+- `F9`: `1-8` select audio device
+- `Shift+F9` Setup: `Up/Dn` select option (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`), `Left/Right`/`Enter` change, `0` default audio device, `1-8` select audio device, `S` save config, `R` restore defaults
 
 ## Reference / Legal
 
