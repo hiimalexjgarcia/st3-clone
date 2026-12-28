@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "app/ui_browser.h"
+#include "app/ui_config.h"
 #include "engine/st3_doc.h"
 
 #define UI_PAGE_ORDERS 0
@@ -38,9 +40,26 @@ typedef struct {
     int top_row;
     int ord_row; /* F1 order list cursor */
     int ins_row; /* F3 instrument list cursor */
+    int cur_ins; /* 1-based active instrument for F2 auto-fill / F4 target */
+    int ins_field; /* F3 editor field */
     int base_oct;
     int edit_step;
     bool hex_high;
+    /* F2 block selection & clipboard */
+    bool blk_active;
+    int blk_pat, blk_r0, blk_r1, blk_c0, blk_c1;
+    bool clip_valid;
+    int clip_rows, clip_cols;
+    st3_cell_t clip[64 * 32];
+    /* File browsers */
+    ui_browser_t lib_browser;
+    ui_browser_t file_dialog;
+    /* Setup / persistent config */
+    st3_config_t cfg;
+    char cfg_path[1024];
+    int setup_row;
+    char setup_status[128];
+    bool window_scale_dirty;
     undo_t undo[UNDO_MAX];
     int undo_len, undo_pos;
     /* input prompt */
@@ -62,10 +81,18 @@ void ui_reset_for_module(ui_t *ui);
 void ui_undo_push(ui_t *ui, undo_t u);
 void ui_undo_push_cell(ui_t *ui, int pat, int row, int ch, int field, uint8_t before, uint8_t after);
 uint8_t *ui_cell_field(st3_cell_t *c, int field);
-void ui_apply_undo(st3_doc_t *doc, ui_t *ui, bool redo);
+int ui_apply_undo(st3_doc_t *doc, ui_t *ui, bool redo);
 void ui_cell_text(const st3_cell_t *c, char out[14]);
 int ui_hex_nibble(SDL_Keycode k, SDL_Keymod mod);
 uint8_t ui_note_key(SDL_Keycode k, int base_oct);
 void ui_edit_cell(st3_doc_t *doc, ui_t *ui, int nibble, bool high);
+void ui_block_begin(ui_t *ui);
+void ui_block_end(ui_t *ui);
+void ui_block_unmark(ui_t *ui);
+bool ui_block_contains(const ui_t *ui, int pat, int row, int ch);
+int ui_block_copy(const st3_doc_t *doc, ui_t *ui);
+int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only);
+int ui_block_clear(st3_doc_t *doc, ui_t *ui);
+int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones);
 
 #endif

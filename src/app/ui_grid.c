@@ -101,6 +101,12 @@ static const uint8_t FONT5X7[95][7] = {
     {0x00,0x08,0x15,0x02,0x00,0x00,0x00}, /* ~ */
 };
 
+static bool g_bold = false;
+
+void ui_grid_set_bold(bool bold) {
+    g_bold = bold;
+}
+
 void ui_draw_char(SDL_Renderer *r, int col, int row, unsigned char c, SDL_Color fg, SDL_Color bg) {
     SDL_Rect cell = {col * UI_CW, row * UI_CH, UI_CW, UI_CH};
     SDL_SetRenderDrawColor(r, bg.r, bg.g, bg.b, 255);
@@ -108,11 +114,12 @@ void ui_draw_char(SDL_Renderer *r, int col, int row, unsigned char c, SDL_Color 
     if (c < 32 || c > 126) c = '?';
     const uint8_t *glyph = FONT5X7[c - 32];
     SDL_SetRenderDrawColor(r, fg.r, fg.g, fg.b, 255);
+    int pw = g_bold ? 2 : 1;
     for (int gy = 0; gy < 7; gy++) {
         uint8_t bits = glyph[gy];
         for (int gx = 0; gx < 5; gx++) {
             if (bits & (0x10 >> gx)) {
-                SDL_Rect px = {col * UI_CW + 1 + gx, row * UI_CH + 2 + gy * 2, 1, 2};
+                SDL_Rect px = {col * UI_CW + 1 + gx, row * UI_CH + 2 + gy * 2, pw, 2};
                 SDL_RenderFillRect(r, &px);
             }
         }

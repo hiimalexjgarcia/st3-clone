@@ -1,7 +1,14 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "app/ui_browser.h"
+#include "app/ui_config.h"
 #include "app/ui_state.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int check(int cond, const char *msg) {
     if (!cond) {
@@ -90,7 +97,10 @@ static int test_edit_cell_and_undo(void) {
     ui.cur_row = 0;
     ui.cur_ch = 0;
     ui.cur_field = 0;
-    ui_apply_undo(&doc, &ui, false);
+    if (check(ui_apply_undo(&doc, &ui, false) == U_CELL, "undo clamp returns U_CELL")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
     if (check(c->vol == 0x25 && ui.cur_row == 3 && ui.cur_ch == 2 && ui.cur_field == 2, "undo clamp restores 0x25 and cursor")) {
         st3_doc_free(&doc);
         return 1;
@@ -98,6 +108,7 @@ static int test_edit_cell_and_undo(void) {
     ui_apply_undo(&doc, &ui, false);
     ui_apply_undo(&doc, &ui, false);
     if (check(c->vol == ST3DOC_VOL_NONE, "undo restores ST3DOC_VOL_NONE")) { st3_doc_free(&doc); return 1; }
+    if (check(ui_apply_undo(&doc, &ui, false) == -1, "empty undo returns -1")) { st3_doc_free(&doc); return 1; }
 
     ui_apply_undo(&doc, &ui, true);
     ui_apply_undo(&doc, &ui, true);
@@ -112,13 +123,23 @@ static int test_edit_cell_and_undo(void) {
     ui_undo_push(&ui, u);
     doc.orders[0] = 0x05;
     ui.ord_row = 1;
-    ui_apply_undo(&doc, &ui, false);
+    if (check(ui_apply_undo(&doc, &ui, false) == U_ORDER, "order undo returns U_ORDER")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
     if (check(doc.orders[0] == before_ord && ui.ord_row == 0 && ui.cur_row == 11, "order undo preserves cur_row")) {
         st3_doc_free(&doc);
         return 1;
     }
-    ui_apply_undo(&doc, &ui, true);
+    if (check(ui_apply_undo(&doc, &ui, true) == U_ORDER, "order redo returns U_ORDER")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
     if (check(doc.orders[0] == 0x05 && ui.ord_row == 0 && ui.cur_row == 11, "order redo preserves cur_row")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (check(ui_apply_undo(&doc, &ui, true) == -1, "empty redo returns -1")) {
         st3_doc_free(&doc);
         return 1;
     }
@@ -127,10 +148,269 @@ static int test_edit_cell_and_undo(void) {
     return 0;
 }
 
+static int touch_file(const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fputs("x", f);
+    return fclose(f);
+}
+
+static int test_block_ops(void) {
+    st3_doc_t doc;
+    if (check(st3_doc_new_empty(&doc) == 0, "blk new_empty")) return 1;
+    ui_t ui;
+    ui_init(&ui);
+    ui.page = UI_PAGE_PATTERN;
+
+    st3_cell_t *c1 = st3_doc_cell(&doc, 0, 1, 0);
+    st3_cell_t *c2 = st3_doc_cell(&doc, 0, 2, 0);
+    st3_cell_t *c3 = st3_doc_cell(&doc, 0, 3, 0);
+    st3_cell_t *cv = st3_doc_cell(&doc, 0, 2, 1);
+    c1->note = 0x40; c1->ins = 1; /* C-4 */
+    c2->note = 0x7B;              /* B-7 */
+    c3->note = ST3DOC_NOTE_CUT;   /* ^^^ */
+    cv->vol = 0x20;
+
+    /* Reversed mark order: begin at (3,1), end at (1,0) */
+    ui.cur_row = 3; ui.cur_ch = 1;
+    ui_block_begin(&ui);
+    ui.cur_row = 1; ui.cur_ch = 0;
+    ui_block_end(&ui);
+    if (check(ui_block_contains(&ui, 0, 1, 0) && ui_block_contains(&ui, 0, 3, 1) &&
+              !ui_block_contains(&ui, 0, 0, 0) && !ui_block_contains(&ui, 0, 2, 2), "block bounds")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    if (check(ui_block_copy(&doc, &ui) == 6, "block copy 6 cells")) { st3_doc_free(&doc); return 1; }
+
+    /* Overwrite paste at (10, 0) */
+    ui.cur_row = 10; ui.cur_ch = 0;
+    if (check(ui_block_paste(&doc, &ui, false) > 0, "overwrite paste")) { st3_doc_free(&doc); return 1; }
+    if (check(st3_doc_cell(&doc, 0, 10, 0)->note == 0x40 &&
+              st3_doc_cell(&doc, 0, 10, 0)->ins == 1 &&
+              st3_doc_cell(&doc, 0, 11, 0)->note == 0x7B &&
+              st3_doc_cell(&doc, 0, 12, 0)->note == ST3DOC_NOTE_CUT &&
+              st3_doc_cell(&doc, 0, 11, 1)->vol == 0x20, "overwrite paste contents")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Mix paste keeps existing note, fills missing ins */
+    st3_doc_cell(&doc, 0, 10, 0)->note = 0x42;
+    st3_doc_cell(&doc, 0, 10, 0)->ins = 0;
+    ui.cur_row = 10; ui.cur_ch = 0;
+    if (check(ui_block_paste(&doc, &ui, true) == 1, "mix paste fills ins only")) { st3_doc_free(&doc); return 1; }
+    if (check(st3_doc_cell(&doc, 0, 10, 0)->note == 0x42 &&
+              st3_doc_cell(&doc, 0, 10, 0)->ins == 1, "mix paste preserved note")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Transpose +1/-1 on block (1..3, 0..1) */
+    st3_doc_cell(&doc, 0, 1, 1)->note = 0x00; /* C-0 */
+    if (check(ui_block_transpose(&doc, &ui, 1) == 2, "transpose +1 changed C-4 and C-0")) { st3_doc_free(&doc); return 1; }
+    if (check(c1->note == 0x41 && c2->note == 0x7B && c3->note == ST3DOC_NOTE_CUT &&
+              st3_doc_cell(&doc, 0, 1, 1)->note == 0x01, "transpose +1 values/clamps/cut")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (check(ui_block_transpose(&doc, &ui, -2) == 3, "transpose -2")) { st3_doc_free(&doc); return 1; }
+    if (check(c1->note == 0x3B && c2->note == 0x79 && st3_doc_cell(&doc, 0, 1, 1)->note == 0x00, "transpose -2 clamp C-0")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Undo transpose (3 changed cells: c1, c2, (1,1)) */
+    ui_apply_undo(&doc, &ui, false);
+    ui_apply_undo(&doc, &ui, false);
+    ui_apply_undo(&doc, &ui, false);
+    if (check(c1->note == 0x41 && c2->note == 0x7B && st3_doc_cell(&doc, 0, 1, 1)->note == 0x01, "undo transpose")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Clear + undo */
+    if (check(ui_block_clear(&doc, &ui) > 0, "block clear")) { st3_doc_free(&doc); return 1; }
+    if (check(c1->note == ST3DOC_NOTE_NONE && c1->ins == 0 && cv->vol == ST3DOC_VOL_NONE, "cleared sentinels")) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+    while (ui.undo_pos > 0 && c1->note == ST3DOC_NOTE_NONE) ui_apply_undo(&doc, &ui, false);
+    if (check(c1->note == 0x41, "undo clear restores note")) { st3_doc_free(&doc); return 1; }
+
+    ui_block_unmark(&ui);
+    if (check(!ui.blk_active && !ui_block_contains(&ui, 0, 1, 0), "block unmark")) { st3_doc_free(&doc); return 1; }
+
+    st3_doc_free(&doc);
+    return 0;
+}
+
+static int test_browser(void) {
+    char tmpl[] = "/tmp/st3-br-XXXXXX";
+    char *root = mkdtemp(tmpl);
+    if (check(root != NULL, "mkdtemp")) return 1;
+
+    char sub[256], f_z[256], f_a[256], f_w[256], f_s[256], f_t[256];
+    snprintf(sub, sizeof(sub), "%s/sub", root);
+    snprintf(f_z, sizeof(f_z), "%s/zeta.s3m", root);
+    snprintf(f_a, sizeof(f_a), "%s/Alpha.S3M", root);
+    snprintf(f_w, sizeof(f_w), "%s/kick.wav", root);
+    snprintf(f_s, sizeof(f_s), "%s/snare.SMP", root);
+    snprintf(f_t, sizeof(f_t), "%s/ignore.txt", root);
+
+    int rc = 0;
+    if (mkdir(sub, 0700) != 0 || touch_file(f_z) != 0 || touch_file(f_a) != 0 ||
+        touch_file(f_w) != 0 || touch_file(f_s) != 0 || touch_file(f_t) != 0) {
+        fprintf(stderr, "FAIL: setup temp browser files\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    ui_browser_t b;
+    ui_browser_init(&b, UI_BROWSE_LOAD_S3M, root);
+    if (check(b.count == 4 &&
+              strcmp(b.entries[0].name, "..") == 0 && b.entries[0].is_dir &&
+              strcmp(b.entries[1].name, "sub") == 0 && b.entries[1].is_dir &&
+              strcmp(b.entries[2].name, "Alpha.S3M") == 0 && !b.entries[2].is_dir &&
+              strcmp(b.entries[3].name, "zeta.s3m") == 0 && !b.entries[3].is_dir,
+              "browser s3m filter and sort")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    char picked[UI_BROWSER_PATH_MAX];
+    ui_browser_move(&b, 1, 10);
+    if (check(ui_browser_enter(&b, picked, sizeof(picked)) == 0 && strcmp(b.dir, sub) == 0, "enter subdir")) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (check(ui_browser_parent(&b) == 0 && strcmp(b.dir, root) == 0, "parent dir")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    ui_browser_init(&b, UI_BROWSE_SAMPLES, root);
+    if (check(b.count == 4 &&
+              strcmp(b.entries[0].name, "..") == 0 &&
+              strcmp(b.entries[1].name, "sub") == 0 &&
+              strcmp(b.entries[2].name, "kick.wav") == 0 &&
+              strcmp(b.entries[3].name, "snare.SMP") == 0,
+              "browser sample filter and sort")) {
+        rc = 1;
+        goto cleanup;
+    }
+    ui_browser_move(&b, 2, 10);
+    if (check(ui_browser_enter(&b, picked, sizeof(picked)) == 1 && strcmp(picked, f_w) == 0, "select wav file")) {
+        rc = 1;
+    }
+
+cleanup:
+    unlink(f_z);
+    unlink(f_a);
+    unlink(f_w);
+    unlink(f_s);
+    unlink(f_t);
+    rmdir(sub);
+    rmdir(root);
+    return rc;
+}
+
+static int test_config(void) {
+    st3_config_t cfg;
+    st3_config_defaults(&cfg);
+    if (check(cfg.soundcard == 0 && cfg.mix_rate == 44100 && cfg.mix_buffer_frames == 1024 &&
+              cfg.palette == ST3_PALETTE_ST3_BLUE && !cfg.font_bold && cfg.window_scale == 1 &&
+              cfg.audio_device[0] == '\0', "config defaults")) {
+        return 1;
+    }
+
+    char tmpl[] = "/tmp/st3-cfg-XXXXXX";
+    char *root = mkdtemp(tmpl);
+    if (check(root != NULL, "config mkdtemp")) return 1;
+
+    char nested[256], cfg_path[320], d1[256];
+    snprintf(d1, sizeof(d1), "%s/a", root);
+    snprintf(nested, sizeof(nested), "%s/a/b", root);
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.ini", nested);
+
+    int rc = 0;
+    cfg.soundcard = -1;
+    cfg.mix_rate = 48000;
+    cfg.mix_buffer_frames = 512;
+    cfg.palette = ST3_PALETTE_AMBER;
+    cfg.font_bold = true;
+    cfg.window_scale = 2;
+    snprintf(cfg.audio_device, sizeof(cfg.audio_device), "Built-in Audio Stereo");
+
+    if (check(st3_config_save(&cfg, cfg_path) == 0, "config save creates parent dirs")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    st3_config_t loaded;
+    if (check(st3_config_load(&loaded, cfg_path) == 0, "config load")) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (check(loaded.soundcard == -1 && loaded.mix_rate == 48000 && loaded.mix_buffer_frames == 512 &&
+              loaded.palette == ST3_PALETTE_AMBER && loaded.font_bold && loaded.window_scale == 2 &&
+              strcmp(loaded.audio_device, "Built-in Audio Stereo") == 0, "config roundtrip")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* Unknown keys, comments, CRLF, and out-of-range clamping */
+    FILE *f = fopen(cfg_path, "wb");
+    if (!f) { rc = 1; goto cleanup; }
+    fputs("# comment\r\n"
+          "; semicolon\r\n"
+          "unknown_key = ignored\r\n"
+          "soundcard = sbpro\r\n"
+          "mix_rate = 999999\r\n"
+          "mix_buffer_frames = 16\r\n"
+          "palette = green\r\n"
+          "font_bold = false\r\n"
+          "window_scale = 9\r\n"
+          "audio_device =  My DAC 2  \r\n", f);
+    fclose(f);
+
+    if (check(st3_config_load(&loaded, cfg_path) == 0, "config load clamped")) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (check(loaded.soundcard == 1 && loaded.mix_rate == 192000 && loaded.mix_buffer_frames == 128 &&
+              loaded.palette == ST3_PALETTE_GREEN && !loaded.font_bold && loaded.window_scale == 3 &&
+              strcmp(loaded.audio_device, "My DAC 2") == 0, "config clamp/parse tokens")) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* ST3_CONFIG_PATH override */
+    if (setenv("ST3_CONFIG_PATH", cfg_path, 1) == 0) {
+        char pbuf[512];
+        if (check(st3_config_default_path(pbuf, sizeof(pbuf)) == 0 && strcmp(pbuf, cfg_path) == 0,
+                  "ST3_CONFIG_PATH override")) {
+            rc = 1;
+        }
+        unsetenv("ST3_CONFIG_PATH");
+    }
+
+cleanup:
+    unlink(cfg_path);
+    rmdir(nested);
+    rmdir(d1);
+    rmdir(root);
+    return rc;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
     if (test_edit_cell_and_undo() != 0) return 1;
+    if (test_block_ops() != 0) return 1;
+    if (test_browser() != 0) return 1;
+    if (test_config() != 0) return 1;
     printf("ok\n");
     return 0;
 }

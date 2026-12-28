@@ -47,6 +47,8 @@ add_executable(st3-clone
     src/app/main.c
     src/app/ui_grid.c
     src/app/ui_state.c
+    src/app/ui_browser.c
+    src/app/ui_config.c
     src/app/ui_render.c
     src/app/ui_input.c
     src/engine/st3_engine.c
@@ -74,6 +76,8 @@ target_compile_options(fuzz_doc PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(test_ui
     tests/test_ui.c
     src/app/ui_state.c
+    src/app/ui_browser.c
+    src/app/ui_config.c
 )
 target_include_directories(test_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
