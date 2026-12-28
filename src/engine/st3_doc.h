@@ -36,6 +36,18 @@ typedef struct st3_doc {
     st3_cell_t *patterns; /* [pat][row][ch] */
 } st3_doc_t;
 
+typedef struct {
+    uint8_t type;
+    char name[29];
+    uint8_t vol;
+    uint32_t c2spd;
+    uint32_t length;
+    uint32_t lbeg;
+    uint32_t lend;
+    uint8_t flags;
+    uint8_t adlib[12];
+} st3_ins_info_t;
+
 int st3_doc_load_mem(st3_doc_t *doc, const uint8_t *data, size_t len, const char *path);
 int st3_doc_new_empty(st3_doc_t *doc);
 int st3_doc_load_file(st3_doc_t *doc, const char *path);
@@ -45,9 +57,21 @@ int st3_doc_decode_patterns(st3_doc_t *doc);
 int st3_doc_encode_pattern(const st3_doc_t *doc, int pat, uint8_t **out, size_t *out_len);
 int st3_doc_write_back(st3_doc_t *doc); /* rebuild data from decoded state for save/reload */
 st3_cell_t *st3_doc_cell(st3_doc_t *doc, int pat, int row, int ch);
+int st3_doc_add_pattern(st3_doc_t *doc);
+int st3_doc_clone_pattern(st3_doc_t *doc, int src_pat);
+int st3_doc_delete_pattern(st3_doc_t *doc, int pat);
 const char *st3_doc_instrument_name(const st3_doc_t *doc, int ins1);
 int st3_doc_instrument_type(const st3_doc_t *doc, int ins1);
 int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name);
+int st3_doc_add_instrument(st3_doc_t *doc, const char *name);
+int st3_doc_get_instrument(const st3_doc_t *doc, int ins1, st3_ins_info_t *out);
+int st3_doc_set_instrument_params(st3_doc_t *doc, int ins1, uint8_t vol, uint32_t c2spd,
+                                  uint32_t lbeg, uint32_t lend, uint8_t flags);
+int st3_doc_init_adlib(st3_doc_t *doc, int ins1, const char *name);
+int st3_doc_set_adlib_bytes(st3_doc_t *doc, int ins1, const uint8_t d00_d0b[12]);
+int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t len,
+                         uint32_t c2spd, const char *name);
+int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path);
 int st3_doc_set_header(st3_doc_t *doc); /* apply name/global/speed/tempo/master to data buffer */
 
 #endif

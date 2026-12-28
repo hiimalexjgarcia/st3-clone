@@ -436,6 +436,181 @@ static int test_new_empty_and_load_mem(void) {
     return rc;
 }
 
+static int test_pattern_add_clone_delete(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x40;
+
+    int p1 = st3_doc_add_pattern(&doc);
+    if (p1 != 1 || doc.pat_num != 2) { fprintf(stderr, "add_pattern failed\n"); st3_doc_free(&doc); return 1; }
+    st3_doc_cell(&doc, 1, 2, 1)->note = 0x52;
+
+    int p2 = st3_doc_clone_pattern(&doc, 0);
+    if (p2 != 2 || doc.pat_num != 3) { fprintf(stderr, "clone_pattern failed\n"); st3_doc_free(&doc); return 1; }
+    if (st3_doc_cell(&doc, 2, 0, 0)->note != 0x40) { fprintf(stderr, "cloned note mismatch\n"); st3_doc_free(&doc); return 1; }
+    st3_doc_cell(&doc, 2, 5, 0)->note = 0x60;
+
+    doc.ord_num = 4;
+    doc.orders[0] = 2;
+    doc.orders[1] = 1;
+    doc.orders[2] = 0;
+    doc.orders[3] = 255;
+
+    if (st3_doc_delete_pattern(&doc, 1) != 0) { fprintf(stderr, "delete pat 1 failed\n"); st3_doc_free(&doc); return 1; }
+    int rc = 0;
+    if (doc.pat_num != 2 || doc.orders[0] != 1 || doc.orders[1] != 1 || doc.orders[2] != 0 || doc.orders[3] != 255) {
+        fprintf(stderr, "delete remap mismatch: pat_num=%u ord=%u,%u,%u,%u\n",
+                doc.pat_num, doc.orders[0], doc.orders[1], doc.orders[2], doc.orders[3]);
+        rc = 1;
+    }
+    if (st3_doc_cell(&doc, 1, 5, 0)->note != 0x60) {
+        fprintf(stderr, "shifted pattern note mismatch\n");
+        rc = 1;
+    }
+
+    if (st3_doc_delete_pattern(&doc, 1) != 0 || doc.pat_num != 1 || doc.orders[0] != 0 || doc.orders[1] != 0) {
+        fprintf(stderr, "delete last-idx clamp mismatch\n");
+        rc = 1;
+    }
+    if (st3_doc_delete_pattern(&doc, 0) == 0) {
+        fprintf(stderr, "expected min-1 delete guard\n");
+        rc = 1;
+    }
+
+    st3_doc_t d2;
+    if (st3_doc_load_mem(&d2, doc.data, doc.len, "pat.s3m") != 0) {
+        fprintf(stderr, "reload after delete failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (d2.pat_num != 1 || st3_doc_cell(&d2, 0, 0, 0)->note != 0x40) {
+        fprintf(stderr, "reloaded surviving pattern mismatch\n");
+        rc = 1;
+    }
+    st3_doc_free(&d2);
+    st3_doc_free(&doc);
+    return rc;
+}
+
+static int test_instrument_sample_and_adlib(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    int rc = 0;
+
+    int ins1 = st3_doc_add_instrument(&doc, "Empty1");
+    if (ins1 != 1 || doc.ins_num != 1) { fprintf(stderr, "add_instrument failed\n"); st3_doc_free(&doc); return 1; }
+
+    /* Build 16-bit stereo PCM WAV (16 frames, 22050 Hz) */
+    uint8_t wav[44 + 16 * 4];
+    memset(wav, 0, sizeof(wav));
+    memcpy(wav, "RIFF", 4);
+    wr32(wav + 4, (uint32_t)(sizeof(wav) - 8));
+    memcpy(wav + 8, "WAVE", 4);
+    memcpy(wav + 12, "fmt ", 4);
+    wr32(wav + 16, 16);
+    wr16(wav + 20, 1);      /* PCM */
+    wr16(wav + 22, 2);      /* stereo */
+    wr32(wav + 24, 22050);  /* sample rate */
+    wr32(wav + 28, 22050 * 4);
+    wr16(wav + 32, 4);
+    wr16(wav + 34, 16);     /* bits */
+    memcpy(wav + 36, "data", 4);
+    wr32(wav + 40, 16 * 4);
+    for (int i = 0; i < 16; i++) {
+        int16_t l = (i == 0) ? 32767 : (i == 1) ? -32768 : 32767;
+        int16_t r = (i == 0) ? 32767 : (i == 1) ? -32768 : -32768;
+        wr16(wav + 44 + i * 4, (uint16_t)l);
+        wr16(wav + 44 + i * 4 + 2, (uint16_t)r);
+    }
+    char wav_path[64];
+    if (write_temp_file(wav, sizeof(wav), wav_path) != 0) { st3_doc_free(&doc); return 1; }
+    if (st3_doc_load_sample_file(&doc, 1, wav_path) != 0) {
+        fprintf(stderr, "load wav failed\n");
+        remove(wav_path);
+        st3_doc_free(&doc);
+        return 1;
+    }
+    remove(wav_path);
+
+    st3_ins_info_t info;
+    if (st3_doc_get_instrument(&doc, 1, &info) != 0 || info.type != 1 || info.length != 16 || info.c2spd != 22050) {
+        fprintf(stderr, "wav info mismatch: t=%u len=%u c2=%u\n", info.type, info.length, info.c2spd);
+        rc = 1;
+    } else {
+        size_t ioff = (size_t)doc.ins_ptr[0] * 16u;
+        uint32_t smem = ((uint32_t)doc.data[ioff + 13] << 16) | rd16(doc.data + ioff + 14);
+        size_t soff = (size_t)smem * 16u;
+        if (soff + 16 > doc.len || doc.data[soff] != 0xFF || doc.data[soff + 1] != 0x00 || doc.data[soff + 2] != 0x80) {
+            fprintf(stderr, "wav downmix mismatch: %02X %02X %02X\n",
+                    soff + 2 < doc.len ? doc.data[soff] : 0,
+                    soff + 2 < doc.len ? doc.data[soff + 1] : 0,
+                    soff + 2 < doc.len ? doc.data[soff + 2] : 0);
+            rc = 1;
+        }
+    }
+
+    /* Raw signed 8-bit .smp with auto-add on slot 2 */
+    uint8_t smp[4] = {0x00, 0x7F, 0x80, 0xFF};
+    char smp_path[64];
+    if (write_temp_file(smp, sizeof(smp), smp_path) != 0) { st3_doc_free(&doc); return 1; }
+    if (st3_doc_load_sample_file(&doc, 2, smp_path) != 0) {
+        fprintf(stderr, "load smp failed\n");
+        remove(smp_path);
+        st3_doc_free(&doc);
+        return 1;
+    }
+    remove(smp_path);
+
+    if (st3_doc_get_instrument(&doc, 2, &info) != 0 || info.type != 1 || info.length != 4 || info.c2spd != 8363) {
+        fprintf(stderr, "smp info mismatch\n");
+        rc = 1;
+    } else {
+        size_t ioff = (size_t)doc.ins_ptr[1] * 16u;
+        uint32_t smem = ((uint32_t)doc.data[ioff + 13] << 16) | rd16(doc.data + ioff + 14);
+        size_t soff = (size_t)smem * 16u;
+        uint8_t exp[4] = {0x80, 0xFF, 0x00, 0x7F};
+        if (soff + 4 > doc.len || memcmp(doc.data + soff, exp, 4) != 0) {
+            fprintf(stderr, "smp payload mismatch\n");
+            rc = 1;
+        }
+    }
+
+    /* Params clamping */
+    if (st3_doc_set_instrument_params(&doc, 1, 99, 500, 2, 100, 1) != 0) rc = 1;
+    if (st3_doc_get_instrument(&doc, 1, &info) != 0 ||
+        info.vol != 64 || info.c2spd != 1000 || info.lbeg != 2 || info.lend != 16 || (info.flags & 1u) != 1u) {
+        fprintf(stderr, "set_instrument_params clamp mismatch\n");
+        rc = 1;
+    }
+
+    /* AdLib auto-add & D00..D0B editing */
+    if (st3_doc_init_adlib(&doc, 3, "Lead") != 0) { fprintf(stderr, "init_adlib failed\n"); st3_doc_free(&doc); return 1; }
+    if (st3_doc_get_instrument(&doc, 3, &info) != 0 || info.type != 2 || info.vol != 64 ||
+        info.c2spd != 8363 || strcmp(info.name, "Lead") != 0) {
+        fprintf(stderr, "init_adlib info mismatch\n");
+        rc = 1;
+    }
+    uint8_t custom[12] = {0x21, 0x22, 0x08, 0x00, 0xF0, 0xF1, 0x11, 0x22, 0x01, 0x02, 0x06, 0x00};
+    if (st3_doc_set_adlib_bytes(&doc, 3, custom) != 0) rc = 1;
+    if (st3_doc_write_back(&doc) != 0) rc = 1;
+
+    st3_doc_t d2;
+    if (st3_doc_load_mem(&d2, doc.data, doc.len, "ins.s3m") != 0) {
+        fprintf(stderr, "reload ins failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    if (d2.ins_num != 3 ||
+        st3_doc_get_instrument(&d2, 1, &info) != 0 || info.vol != 64 || info.lbeg != 2 || info.lend != 16 ||
+        st3_doc_get_instrument(&d2, 3, &info) != 0 || info.type != 2 || memcmp(info.adlib, custom, 12) != 0) {
+        fprintf(stderr, "reload ins roundtrip mismatch\n");
+        rc = 1;
+    }
+    st3_doc_free(&d2);
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_encode_decode_empty() != 0) return 1;
     if (test_cell_sentinels_roundtrip() != 0) return 1;
@@ -444,6 +619,8 @@ int main(void) {
     if (test_multiple_empty_patterns() != 0) return 1;
     if (test_malformed_pcm_sample_safety() != 0) return 1;
     if (test_new_empty_and_load_mem() != 0) return 1;
+    if (test_pattern_add_clone_delete() != 0) return 1;
+    if (test_instrument_sample_and_adlib() != 0) return 1;
     printf("ok\n");
     return 0;
 }

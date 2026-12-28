@@ -7,6 +7,12 @@
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFFu); p[1] = (uint8_t)((v >> 8) & 0xFFu); }
+static void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
 
 void st3_doc_free(st3_doc_t *doc) {
     if (!doc) return;
@@ -151,6 +157,79 @@ st3_cell_t *st3_doc_cell(st3_doc_t *doc, int pat, int row, int ch) {
     if (!doc || !doc->patterns) return NULL;
     if (pat < 0 || pat >= doc->pat_num || row < 0 || row >= 64 || ch < 0 || ch >= 32) return NULL;
     return doc->patterns + ((size_t)pat * 64u * 32u) + ((size_t)row * 32u) + (size_t)ch;
+}
+
+static void init_empty_pattern(st3_cell_t *cells) {
+    memset(cells, 0, 64u * 32u * sizeof(st3_cell_t));
+    for (size_t i = 0; i < 64u * 32u; i++) {
+        cells[i].note = ST3DOC_NOTE_NONE;
+        cells[i].vol = ST3DOC_VOL_NONE;
+    }
+}
+
+int st3_doc_add_pattern(st3_doc_t *doc) {
+    if (!doc || !doc->data || doc->pat_num >= ST3DOC_MAX_PAT) return -1;
+    uint16_t new_idx = doc->pat_num;
+    size_t new_count = (size_t)(new_idx + 1u) * 64u * 32u;
+    st3_cell_t *np = (st3_cell_t *)realloc(doc->patterns, new_count * sizeof(st3_cell_t));
+    if (!np) return -1;
+    doc->patterns = np;
+    init_empty_pattern(doc->patterns + (size_t)new_idx * 64u * 32u);
+    doc->pat_ptr[new_idx] = 0;
+    doc->pat_num = (uint16_t)(new_idx + 1u);
+    if (st3_doc_write_back(doc) != 0) {
+        doc->pat_num = new_idx;
+        return -1;
+    }
+    doc->dirty = true;
+    return (int)new_idx;
+}
+
+int st3_doc_clone_pattern(st3_doc_t *doc, int src_pat) {
+    if (!doc || !doc->data || !doc->patterns || src_pat < 0 || src_pat >= doc->pat_num) return -1;
+    if (doc->pat_num >= ST3DOC_MAX_PAT) return -1;
+    uint16_t new_idx = doc->pat_num;
+    size_t new_count = (size_t)(new_idx + 1u) * 64u * 32u;
+    st3_cell_t *np = (st3_cell_t *)realloc(doc->patterns, new_count * sizeof(st3_cell_t));
+    if (!np) return -1;
+    doc->patterns = np;
+    memcpy(doc->patterns + (size_t)new_idx * 64u * 32u,
+           doc->patterns + (size_t)src_pat * 64u * 32u,
+           64u * 32u * sizeof(st3_cell_t));
+    doc->pat_ptr[new_idx] = 0;
+    doc->pat_num = (uint16_t)(new_idx + 1u);
+    if (st3_doc_write_back(doc) != 0) {
+        doc->pat_num = new_idx;
+        return -1;
+    }
+    doc->dirty = true;
+    return (int)new_idx;
+}
+
+int st3_doc_delete_pattern(st3_doc_t *doc, int pat) {
+    if (!doc || !doc->data || !doc->patterns || doc->pat_num <= 1) return -1;
+    if (pat < 0 || pat >= doc->pat_num) return -1;
+    uint16_t old_num = doc->pat_num;
+    uint16_t new_num = (uint16_t)(old_num - 1u);
+    if (pat < (int)new_num) {
+        memmove(doc->patterns + (size_t)pat * 64u * 32u,
+                doc->patterns + (size_t)(pat + 1) * 64u * 32u,
+                (size_t)(new_num - (uint16_t)pat) * 64u * 32u * sizeof(st3_cell_t));
+        memmove(doc->pat_ptr + pat,
+                doc->pat_ptr + pat + 1,
+                (size_t)(new_num - (uint16_t)pat) * sizeof(uint16_t));
+    }
+    doc->pat_ptr[new_num] = 0;
+    doc->pat_num = new_num;
+    for (uint16_t i = 0; i < doc->ord_num; i++) {
+        uint8_t ov = doc->orders[i];
+        if (ov >= 254u) continue;
+        if (ov > (uint8_t)pat) doc->orders[i] = (uint8_t)(ov - 1u);
+        else if (ov == (uint8_t)pat && ov >= new_num) doc->orders[i] = (uint8_t)(new_num - 1u);
+    }
+    st3_doc_write_back(doc);
+    doc->dirty = true;
+    return 0;
 }
 
 int st3_doc_encode_pattern(const st3_doc_t *doc, int pat, uint8_t **out, size_t *out_len) {
@@ -442,6 +521,288 @@ int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name) {
     }
     doc->dirty = true;
     return 0;
+}
+
+static uint32_t clamp_c2spd(uint32_t c2spd) {
+    if (c2spd < 1000u) return 1000u;
+    if (c2spd > 65535u) return 65535u;
+    return c2spd;
+}
+
+int st3_doc_add_instrument(st3_doc_t *doc, const char *name) {
+    if (!doc || !doc->data || doc->ins_num >= ST3DOC_MAX_INS) return -1;
+    size_t align = (16u - (doc->len % 16u)) % 16u;
+    size_t off = doc->len + align;
+    size_t para = off / 16u;
+    if (para == 0 || para > 0xFFFFu) return -1;
+    uint8_t *nd = (uint8_t *)realloc(doc->data, off + 80u);
+    if (!nd) return -1;
+    doc->data = nd;
+    if (align) memset(doc->data + doc->len, 0, align);
+    memset(doc->data + off, 0, 80u);
+    if (name) {
+        for (size_t i = 0; i < 28u && name[i] != '\0'; i++) {
+            doc->data[off + 0x30u + i] = (uint8_t)name[i];
+        }
+    }
+    doc->len = off + 80u;
+    uint16_t idx = doc->ins_num;
+    doc->ins_ptr[idx] = (uint16_t)para;
+    doc->ins_num = (uint16_t)(idx + 1u);
+    if (st3_doc_write_back(doc) != 0) {
+        doc->ins_num = idx;
+        doc->ins_ptr[idx] = 0;
+        return -1;
+    }
+    doc->dirty = true;
+    return (int)(idx + 1u);
+}
+
+int st3_doc_get_instrument(const st3_doc_t *doc, int ins1, st3_ins_info_t *out) {
+    if (!doc || !doc->data || !out || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    memset(out, 0, sizeof(*out));
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return -1;
+    const uint8_t *ib = doc->data + off;
+    out->type = ib[0];
+    memcpy(out->name, ib + 0x30u, 28u);
+    out->name[28] = '\0';
+    out->vol = ib[28];
+    out->c2spd = rd32(ib + 32);
+    if (ib[0] == 1) {
+        out->length = rd32(ib + 16);
+        out->lbeg = rd32(ib + 20);
+        out->lend = rd32(ib + 24);
+        out->flags = ib[31];
+    } else if (ib[0] >= 2) {
+        memcpy(out->adlib, ib + 16, 12);
+    }
+    return 0;
+}
+
+int st3_doc_set_instrument_params(st3_doc_t *doc, int ins1, uint8_t vol, uint32_t c2spd,
+                                  uint32_t lbeg, uint32_t lend, uint8_t flags) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return -1;
+    uint8_t *ib = doc->data + off;
+    if (vol > 64u) vol = 64u;
+    c2spd = clamp_c2spd(c2spd);
+    ib[28] = vol;
+    wr32(ib + 32, c2spd);
+    if (ib[0] == 1) {
+        uint32_t len = rd32(ib + 16);
+        if (lend > len) lend = len;
+        if (lbeg > lend) lbeg = lend;
+        wr32(ib + 20, lbeg);
+        wr32(ib + 24, lend);
+        ib[31] = (uint8_t)((ib[31] & ~1u) | (flags & 1u));
+    }
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_init_adlib(st3_doc_t *doc, int ins1, const char *name) {
+    static const uint8_t default_patch[12] = {
+        0x01, 0x01, 0x10, 0x00, 0xF1, 0xF2, 0x22, 0x35, 0x00, 0x00, 0x04, 0x00
+    };
+    if (!doc || !doc->data || ins1 < 1) return -1;
+    const char *final_name = (name && name[0]) ? name : "AdLib Synth";
+    if (ins1 == (int)doc->ins_num + 1) {
+        if (st3_doc_add_instrument(doc, final_name) != ins1) return -1;
+    }
+    if (ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return -1;
+    uint8_t *ib = doc->data + off;
+    memset(ib, 0, 80u);
+    ib[0] = 2;
+    memcpy(ib + 16, default_patch, 12);
+    ib[28] = 64;
+    wr32(ib + 32, 8363u);
+    for (size_t i = 0; i < 28u && final_name[i] != '\0'; i++) {
+        ib[0x30u + i] = (uint8_t)final_name[i];
+    }
+    memcpy(ib + 0x4Cu, "SCRI", 4);
+    if (st3_doc_write_back(doc) != 0) return -1;
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_set_adlib_bytes(st3_doc_t *doc, int ins1, const uint8_t d00_d0b[12]) {
+    if (!doc || !doc->data || !d00_d0b || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return -1;
+    uint8_t *ib = doc->data + off;
+    if (ib[0] < 2) return -1;
+    memcpy(ib + 16, d00_d0b, 12);
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t len,
+                         uint32_t c2spd, const char *name) {
+    if (!doc || !doc->data || !pcm_u8 || len == 0 || ins1 < 1) return -1;
+    if (len > 64000u) len = 64000u;
+    c2spd = clamp_c2spd(c2spd);
+    char kept_name[29];
+    memset(kept_name, 0, sizeof(kept_name));
+    if (name && name[0]) {
+        snprintf(kept_name, sizeof(kept_name), "%.28s", name);
+    } else if (ins1 <= doc->ins_num) {
+        snprintf(kept_name, sizeof(kept_name), "%.28s", st3_doc_instrument_name(doc, ins1));
+    } else {
+        snprintf(kept_name, sizeof(kept_name), "Sample");
+    }
+    if (ins1 == (int)doc->ins_num + 1) {
+        if (st3_doc_add_instrument(doc, kept_name) != ins1) return -1;
+    }
+    if (ins1 > doc->ins_num) return -1;
+
+    size_t hdr_align = (16u - (doc->len % 16u)) % 16u;
+    size_t hdr_off = doc->len + hdr_align;
+    size_t smp_off = hdr_off + 80u; /* 80 is divisible by 16 */
+    size_t hdr_para = hdr_off / 16u;
+    size_t smp_para = smp_off / 16u;
+    if (hdr_para == 0 || hdr_para > 0xFFFFu || smp_para > 0xFFFFFFu) return -1;
+
+    uint8_t *nd = (uint8_t *)realloc(doc->data, smp_off + len);
+    if (!nd) return -1;
+    doc->data = nd;
+    if (hdr_align) memset(doc->data + doc->len, 0, hdr_align);
+    uint8_t *ib = doc->data + hdr_off;
+    memset(ib, 0, 80u);
+    ib[0] = 1;
+    for (size_t i = 0; i < 12u && kept_name[i] != '\0'; i++) ib[1u + i] = (uint8_t)kept_name[i];
+    ib[13] = (uint8_t)((smp_para >> 16) & 0xFFu);
+    wr16(ib + 14, (uint16_t)(smp_para & 0xFFFFu));
+    wr32(ib + 16, (uint32_t)len);
+    wr32(ib + 20, 0u);
+    wr32(ib + 24, (uint32_t)len);
+    ib[28] = 64u;
+    ib[31] = 0u;
+    wr32(ib + 32, c2spd);
+    for (size_t i = 0; i < 28u && kept_name[i] != '\0'; i++) ib[0x30u + i] = (uint8_t)kept_name[i];
+    memcpy(ib + 0x4Cu, "SCRS", 4);
+
+    uint8_t *dst = doc->data + smp_off;
+    if (doc->data[0x2A] == 1) {
+        for (size_t i = 0; i < len; i++) dst[i] = (uint8_t)(pcm_u8[i] ^ 0x80u);
+    } else {
+        memcpy(dst, pcm_u8, len);
+    }
+    doc->len = smp_off + len;
+    doc->ins_ptr[ins1 - 1] = (uint16_t)hdr_para;
+    if (st3_doc_write_back(doc) != 0) return -1;
+    doc->dirty = true;
+    return 0;
+}
+
+static void extract_basename28(const char *path, char out[29]) {
+    const char *base = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    snprintf(out, 29u, "%.28s", base);
+}
+
+int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path) {
+    if (!doc || !doc->data || !path || !path[0] || ins1 < 1) return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+    long sz = ftell(f);
+    if (sz <= 0 || sz > 64L * 1024L * 1024L) { fclose(f); return -1; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) { fclose(f); return -1; }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return -1; }
+    fclose(f);
+
+    char base[29];
+    extract_basename28(path, base);
+
+    size_t flen = (size_t)sz;
+    if (flen >= 12u && memcmp(buf, "RIFF", 4) == 0 && memcmp(buf + 8, "WAVE", 4) == 0) {
+        bool have_fmt = false, have_data = false;
+        uint16_t audio_fmt = 0, channels = 0, bits = 0;
+        uint32_t sample_rate = 8363u;
+        const uint8_t *data_ptr = NULL;
+        size_t data_len = 0;
+
+        size_t pos = 12u;
+        while (pos + 8u <= flen) {
+            const uint8_t *cid = buf + pos;
+            uint32_t csz = rd32(buf + pos + 4u);
+            pos += 8u;
+            if ((size_t)csz > flen - pos) break;
+            if (memcmp(cid, "fmt ", 4) == 0 && csz >= 16u) {
+                audio_fmt = rd16(buf + pos);
+                channels = rd16(buf + pos + 2u);
+                sample_rate = rd32(buf + pos + 4u);
+                bits = rd16(buf + pos + 14u);
+                have_fmt = true;
+            } else if (memcmp(cid, "data", 4) == 0) {
+                data_ptr = buf + pos;
+                data_len = (size_t)csz;
+                have_data = true;
+            }
+            size_t step = (size_t)csz + ((size_t)csz & 1u);
+            if (step > flen - pos) break;
+            pos += step;
+        }
+
+        if (!have_fmt || !have_data || audio_fmt != 1 ||
+            (channels != 1 && channels != 2) || (bits != 8 && bits != 16)) {
+            free(buf);
+            return -1;
+        }
+        size_t bps = (size_t)(bits / 8u) * (size_t)channels;
+        size_t frames = data_len / bps;
+        if (frames == 0) { free(buf); return -1; }
+        if (frames > 64000u) frames = 64000u;
+
+        uint8_t *pcm = (uint8_t *)malloc(frames);
+        if (!pcm) { free(buf); return -1; }
+        for (size_t i = 0; i < frames; i++) {
+            const uint8_t *sp = data_ptr + i * bps;
+            if (bits == 8) {
+                if (channels == 1) pcm[i] = sp[0];
+                else pcm[i] = (uint8_t)(((unsigned)sp[0] + (unsigned)sp[1]) / 2u);
+            } else {
+                if (channels == 1) {
+                    pcm[i] = (uint8_t)((rd16(sp) >> 8) ^ 0x80u);
+                } else {
+                    int32_t l = (int16_t)rd16(sp);
+                    int32_t r = (int16_t)rd16(sp + 2u);
+                    int32_t avg = (l + r) / 2;
+                    pcm[i] = (uint8_t)((((uint32_t)(uint16_t)(int16_t)avg) >> 8) ^ 0x80u);
+                }
+            }
+        }
+        int rc = st3_doc_load_pcm_mem(doc, ins1, pcm, frames, sample_rate, base);
+        free(pcm);
+        free(buf);
+        return rc;
+    }
+
+    /* Fallback: raw signed 8-bit .smp */
+    size_t frames = flen > 64000u ? 64000u : flen;
+    uint8_t *pcm = (uint8_t *)malloc(frames);
+    if (!pcm) { free(buf); return -1; }
+    for (size_t i = 0; i < frames; i++) pcm[i] = (uint8_t)(buf[i] ^ 0x80u);
+    int rc = st3_doc_load_pcm_mem(doc, ins1, pcm, frames, 8363u, base);
+    free(pcm);
+    free(buf);
+    return rc;
 }
 
 int st3_doc_set_header(st3_doc_t *doc) {
