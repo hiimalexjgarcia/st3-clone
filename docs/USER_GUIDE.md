@@ -2,13 +2,18 @@
 
 ## Build
 
-Dependencies: SDL2 development headers, CMake, C compiler, Python 3 (tests), NumPy (smoke render tests).
+Dependencies: SDL2 development headers, CMake, C compiler, Python 3 (stdlib only, for smoke/fuzz tests).
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
+
+Packaging scripts:
+- Linux: `bash scripts/package-linux.sh`
+- macOS: `bash scripts/package-macos.sh`
+- Windows (MSYS2 UCRT64): `bash scripts/package-windows.sh`
 
 ## Run
 

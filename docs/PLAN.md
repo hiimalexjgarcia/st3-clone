@@ -105,10 +105,10 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 
 ### 4. Validation
 
-- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s full-pattern + non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
+- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s full-pattern + non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only (no NumPy required), plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
 - **Unit & fuzz tests**: `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `ui_unit` (`tests/test_ui.c`), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver), and `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`, corpus + random + SCRM-stamped buffers).
-- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including test executables; CI runs `doc_unit|ui_unit|fuzz_doc_smoke` under ASan+UBSan+LSan (`engine_unit` can be run with `ASAN_OPTIONS=detect_leaks=0` due to upstream `st3play/load.c` `mopen()` leak).
-- **UI reference capture**: DOSBox screenshots of ST3 3.21 screens stored under gitignored `reference/screenshots/`.
+- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including test executables; CI runs Linux (`doc_unit|ui_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` due to upstream `st3play/load.c` `mopen()` leak), macOS, and Windows (MSYS2 UCRT64).
+- **UI reference capture**: `scripts/capture_st3_dosbox.sh` (env-configurable `REF`/`ST3_REF_DIR`, `--check`) stores DOSBox-X screenshots of ST3 3.21 screens under gitignored `reference/screenshots/`; parity notes recorded in `reference/README.md`.
 
 ## Milestones
 
@@ -155,9 +155,10 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 
 ### Phase 5 — Quality and packaging
 
-- [x] ASan/UBSan build option, CI workflow, CTest smoke/unit/fuzz-smoke/engine/ui tests added (mixer-hook declarations via `src/engine/st3_mixer_hooks.h` for GCC 14+ compatibility without patching `third_party/st3play`; all test binaries built via CMake and instrumented under `ST3_SANITIZE=ON`).
-- [x] Seed S3M corpus and fuzz-smoke harness added; `smoke_render.sh` exercises the in-repo S3M corpus (`note.s3m`, `empty.s3m`, `adlib.s3m`) plus optional external fixtures (long-running fuzzer still optional).
-- [~] Linux packaging script/release workflow added; macOS/Windows packaging pending.
+- [x] ASan/UBSan build option, cross-platform CI workflow (Linux/macOS/Windows MSYS2 UCRT64), CTest smoke/unit/fuzz-smoke/engine/ui tests added (mixer-hook declarations via `src/engine/st3_mixer_hooks.h` for GCC 14+ compatibility without patching `third_party/st3play`; all test binaries built via CMake and instrumented under `ST3_SANITIZE=ON`; `smoke_render.sh` uses Python stdlib only).
+- [x] Seed S3M corpus and fuzz-smoke harness added with no hardcoded user paths; `smoke_render.sh` exercises the in-repo S3M corpus (`note.s3m`, `empty.s3m`, `adlib.s3m`) plus optional external fixtures (long-running fuzzer still optional).
+- [x] Cross-platform packaging scripts (`package-linux.sh`, `package-macos.sh`, `package-windows.sh`) and release workflow jobs added; Win32 portability added for browser, config, and unit/fuzz tests.
+- [x] Portable `scripts/capture_st3_dosbox.sh` (`--check`, env-configurable `REF`/`ST3_REF_DIR`, splash/Esc sequence fixes, deduplicated manifest) and verified ST3 3.21 screen parity notes in `reference/README.md`.
 - [x] README/plan/notices updated; user guide added (`docs/USER_GUIDE.md`).
 
 ## Risks
@@ -174,4 +175,4 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 
 1. Expand F3 sample/AdLib editing (sample loop audition, AdLib drum/percussion UI notes, clear/delete instrument, WAV export from GUI).
 2. Add unit/integration coverage for UI input dispatch and more S3M effect parity checks.
-3. Fix hardcoded paths in `scripts/capture_st3_dosbox.sh`, capture verified DOSBox ST3.21 screens, and add macOS/Windows CI/packaging jobs.
+3. Re-run `scripts/capture_st3_dosbox.sh` once `ST3.EXE` is available locally to replace the duplicate `esc-menu`, `f5-shift-play`, and `f8-stop` draft captures, and verify macOS/Windows CI runs on GitHub Actions.
