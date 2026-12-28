@@ -8,7 +8,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: deps
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev cmake build-essential python3-numpy
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev cmake build-essential pkg-config python3
+      - name: shell syntax
+        run: bash -n scripts/*.sh tests/*.sh
       - name: configure
         run: cmake -S . -B build
       - name: build
@@ -21,3 +23,42 @@ jobs:
         run: cmake --build build-asan -j
       - name: test asan (unit/fuzz only)
         run: ctest --test-dir build-asan -R "doc_unit|ui_unit|fuzz_doc_smoke" --output-on-failure
+      - name: test asan engine (LSan disabled for upstream load.c leak)
+        run: ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_engine tests/corpus/note.s3m
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: brew install sdl2 pkg-config cmake
+      - name: configure
+        run: cmake -S . -B build
+      - name: build
+        run: cmake --build build -j
+      - name: test
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-python
+      - name: configure
+        run: cmake -S . -B build -G Ninja
+      - name: build
+        run: cmake --build build -j
+      - name: test
+        run: ctest --test-dir build --output-on-failure
