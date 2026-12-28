@@ -2,176 +2,192 @@
 
 ## Goal
 
-Build a Scream Tracker 3-inspired tracker application that uses:
+Build **st3-clone**, a cross-platform **Scream Tracker 3.21 clone** targeting **UI and playback parity** with original Scream Tracker 3.21, with explicitly documented **cross-platform exceptions** and additive **quality-of-life (QoL) features**.
 
-- **Playback engine**: [8bitbubsy/st3play](https://github.com/8bitbubsy/st3play), pinned at `c29e95de164a089e62b7c74c0214e302c7a5c1e7`.
-- **GUI architecture**: lightweight custom SDL2 80x25 character-grid UI (`src/app/`). [schismtracker/schismtracker](https://github.com/schismtracker/schismtracker) (pinned at `5c96862b2796f7ec950404412fa384a19f27859b`) is used strictly as a UX/architecture reference; no Schism Tracker code is vendored or forked.
-- **Behavior/UI reference**: original Scream Tracker 3.21 package from [archive.org scrmt321_zip](https://archive.org/details/scrmt321_zip) (`ST3.EXE`, `ST3.DOC`, `TECH.DOC`, sample module). Reference only; do not redistribute proprietary/original assets.
+### Authoritative References & Analysis Tooling
+
+- **Original Scream Tracker 3.21**: [archive.org scrmt321](https://archive.org/details/scrmt321), available locally in gitignored `reference/scrmt321/` (`ST3.EXE`, `ST3.DOC`, `TECH.DOC`, `WHATSNEW.321`, `ARMANI.S3M`, `EXAMPLE.SMP`) along with DOSBox-X visual captures in gitignored `reference/screenshots/`. Reference only — never commit or redistribute proprietary binaries, docs, or modules.
+- **st3play**: [8bitbubsy/st3play](https://github.com/8bitbubsy/st3play) (pinned at `c29e95de164a089e62b7c74c0214e302c7a5c1e7`, BSD-3-Clause), used as a **playback reference** and currently **vendored as an application dependency** under `third_party/st3play/`. It remains replaceable or extensible if parity, safety, or reentrancy requires going beyond upstream.
+- **REA MCP server**: available for static and runtime-assisted reverse engineering of `reference/scrmt321/ST3.EXE` (binary layout/packer inspection, unpacked DOSBox-X memory dump analysis, exact palette/keymap/table extraction, and edge-case behavior verification).
+- **DOSBox & DOSBox-X**: `/usr/bin/dosbox` and `/usr/bin/dosbox-x` (verified locally alongside `Xvfb` and `import`), used for both **UI parity testing** (scripted screen captures, dialog/keybinding probing) and **playback parity testing** (recording reference WAV output from `ST3.EXE` under emulated Sound Blaster Pro, Gravis Ultrasound, and OPL2/AdLib).
 
 The project name in-repo is provisional: **st3-clone**.
 
-## Research Snapshot
+## Cross-Platform Exceptions & Quality-of-Life Features
 
-### st3play
+### Cross-Platform Exceptions
 
-- License: BSD 3-Clause (`LICENSE`).
-- Scope: direct C port of Scream Tracker 3.21 S3M replayer; supports SB Pro/GUS render paths and OPL2 emulation; WAV rendering support.
-- Public API (`dig.h`): `initMusic`, `load_st3`, `load_st3_from_ram`, `zplaysong`, `zgotosong`, `musmixer`, `togglePause`, `closeMusic`, etc.
-- Key state: global `song_t song`, `audio_t audio` (`digdata.h`/`digdata.c`).
-- Integration warning: README states it may not be 100% safe as a general replayer in other projects and recommends use as reference. Treat as vendored engine with hardening and isolation.
+Explicit deviations required to run cleanly on Linux, macOS, and Windows:
 
-### Schism Tracker (reference only)
+- **Audio hardware**: SDL2 software audio output (OS device selection, configurable mix rate/buffer) replaces DOS Sound Blaster IRQ/DMA/IO-port switches (`-a`/`-i`/`-c`), GUS onboard DRAM limits, and EMS memory management (`Shift+F8` GUS DRAM reload acts as a re-sync/no-op).
+- **Display**: SDL2 integer-scaled window (`1x-3x`, HiDPI-safe) rendering an 80×50 VGA CP437 text grid with 3D beveled panels instead of raw DOS VGA text-mode registers.
+- **Filesystem & OS**: Native POSIX/Win32 paths and directory navigation (no 8.3 DOS filename restrictions, no `########.ST3` temp cache files, no `Ctrl+D` DOS shell escape).
+- **Configuration**: Cross-platform INI config (`XDG_CONFIG_HOME` / `~/Library/Application Support` / `%APPDATA%`) rather than mutating `ST3.CFG` in the executable directory.
+- **Secondary legacy formats**: S3M and ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) are first-class; Amiga `.MOD`, `STMIK300`, `STIMPORT`, and `S3Y` remain optional/deferred.
 
-- License: GPLv2-or-later (`COPYING`).
-- Used only for general tracker GUI/backend concepts (`page` separation, character-grid layout, SDL2 event/audio loop). No Schism source code is imported.
-- Schism `AGENTS.md` prohibits LLM-generated code in contributions to Schism Tracker; do not submit generated patches upstream.
+### Quality-of-Life (QoL) Features
 
-### Scream Tracker 3.21 reference (archive.org)
+Additive features that do not break ST3.21 muscle memory:
 
-- Contains `ST3.EXE`, `ST3.DOC`, `TECH.DOC`, `EXAMPLE.SMP`, `ARMANI.S3M`, etc. Useful for exact screen/key/format behavior.
-- REA/Ghidra static analysis of `ST3.EXE` (DOS MZ, x86, SHA256 `ad8af2db8a57650c149fcabdb2fa5ae525891df62f911f97d15e5a4ae17826f6`) found only a tiny entry stub and no useful strings/procedures; Ghidra reported static DOS limitations and likely packed/obfuscated content. Do not depend on ST3.EXE decompilation.
-- Use `ST3.DOC`/`TECH.DOC` and DOSBox behavioral capture as authoritative UI/format references.
+- **Multi-step undo/redo** (`Ctrl+Z`/`Ctrl+Y`) alongside ST3 pattern snapshot undo (`Ctrl+Enter`/`Ctrl+Backspace`).
+- **Live non-destructive editing** during playback without interrupting audio (in-memory patching under engine lock).
+- **Built-in WAV export** from the GUI (`Esc -> E` / `Ctrl+E`) and CLI (`--render-wav`, `--save-s3m`).
+- **Modern sample import**: 8/16-bit mono/stereo `.wav` import alongside native ST3 `.smp`/`.s3i` and raw samples, plus sample loop audition (`Shift+T`) and `.`/`Space` stop-audition.
+- **Display & theme options**: authentic ST3.21 beveled tan/olive default palette plus ST3's 13-color RGB (`0..63`) customizer, optional alternate palette presets, and thin/bold font toggle.
+- **Safety & file shortcuts**: unsaved-changes indicator (`*`), safe quit/overwrite confirmation prompts, and modern `Ctrl+S`/`Ctrl+W`/`Ctrl+R` shortcuts alongside ST3 bindings.
+
+## Reference & Tooling Notes
+
+### Scream Tracker 3.21 (`reference/scrmt321/` + `reference/screenshots/`)
+
+- `ST3.DOC`, `TECH.DOC`, `WHATSNEW.321`, `ARMANI.S3M`, `EXAMPLE.SMP`, and verified DOSBox-X captures document official UI screens, keybindings, and S3M/SMP/AdLib formats.
+- Raw static disassembly of `ST3.EXE` (DOS MZ, x86, SHA-256 `ad8af2db8a57650c149fcabdb2fa5ae525891df62f911f97d15e5a4ae17826f6`) hits a tiny packed DOS entry stub with limited static strings/procedures.
+- When `ST3.DOC`/`TECH.DOC` leave exact behavior ambiguous (exact palette/bevel tables, keymap/dialog details, AdLib percussion drums 3–7, GUS/SB Pro edge cases), combine **REA MCP server** binary/unpacked-dump analysis with **DOSBox / DOSBox-X** runtime observation, memory dumps, screen captures, and recorded reference audio.
+
+### st3play (`third_party/st3play/`)
+
+- License: BSD-3-Clause (`third_party/st3play/LICENSE`).
+- Scope: direct C port of the Scream Tracker 3.21 S3M replayer covering GUS GF1, Sound Blaster Pro, and OPL2 melodic channels, plus WAV rendering support.
+- Public API (`dig.h`): `initMusic`, `load_st3`, `load_st3_from_ram`, `zplaysong`, `zgotosong`, `musmixer`, `togglePause`, `closeMusic`, etc., backed by global `song_t song` and `audio_t audio` (`digdata.h`/`digdata.c`).
+- Upstream notes & known quirks: README cautions it may not be 100% safe as a general replayer; keep it isolated behind `src/engine/` and treat it as replaceable/extensible reference code. Known upstream quirks include non-reentrant globals, `load.c:mopen()` 40-byte leak, `gus_gf1.c:243` negative left-shift UBSan, and lack of AdLib percussion drums 3–7.
 
 ## Licensing and Provenance
 
-- Project code: **GPL-2.0-or-later**.
-- Vendored st3play: **BSD-3-Clause**; retain copyright/license notices and include in `THIRD_PARTY_NOTICES.md`.
-- Original ST3 binaries/docs/modules: **reference only**, not redistributed in release artifacts.
-- Keep a provenance manifest listing upstream commit, license, files imported, and local modifications.
-- Do not submit LLM-generated patches to Schism Tracker.
+- Project code: **GPL-2.0-or-later** (`LICENSE`).
+- Vendored `st3play`: **BSD-3-Clause**; retain copyright/license notices in `THIRD_PARTY_NOTICES.md` and release artifacts.
+- Original ST3 binaries/docs/modules in `reference/scrmt321/` and captures in `reference/screenshots/`: **reference only**, gitignored, never committed or redistributed.
+- Historical provenance note: no Schism Tracker source code is vendored or forked; do not submit LLM-generated patches upstream to Schism Tracker.
 
-## Chosen Architecture — Lightweight Custom SDL2 Text-Grid UI
-
-Evolve the standalone SDL2 80x25 character-grid UI already implemented in `src/app/` rather than forking Schism Tracker:
+## Architecture
 
 ```text
 src/app/
-  main.c         CLI (--render-wav/--save-s3m), SDL lifecycle, event/render loop
-  ui_grid.{h,c}  80x25 text-grid renderer + built-in 5x7 bitmap font
-  ui_state.{h,c} Pure UI state, cursors, undo/redo, cell formatting, key helpers
-  ui_render.{h,c} Page views (F1-F5, F9, Shift+F9, F10), status/footer, Esc menu
-  ui_input.{h,c} SDL_TEXTINPUT prompts, key dispatch, edit/reload/save wiring
+  main.c            CLI (--render-wav/--save-s3m), SDL lifecycle, event/render loop
+  ui_grid.{h,c}     Text-grid renderer + built-in bitmap font (upgrading 80x25 -> 80x50 CP437)
+  ui_state.{h,c}    Pure UI state, cursors, undo/redo, cell formatting, key helpers
+  ui_browser.{h,c}  Cross-platform POSIX/Win32 file browser (F4 library, Load/Save/Export)
+  ui_config.{h,c}   Cross-platform persistent INI configuration
+  ui_render.{h,c}   Page views (F1-F5, F9, Shift+F9, F10), status/footer, Esc menu
+  ui_input.{h,c}    SDL_TEXTINPUT prompts, key dispatch, edit/patch/reload/save wiring
         |
-        +---> src/engine/st3_doc.{h,c}      S3M parse/decode/encode/write-back/save
+        +---> src/engine/st3_doc.{h,c}      S3M parse/decode/encode/write-back/save/in-mem load
         |
         +---> src/engine/st3_engine.{h,c}   Narrow adapter + lock discipline over st3play
                     |
-                    +---> src/engine/st3_audio_sdl.c   SDL2 audio device + mixer hooks
-                    +---> third_party/st3play/         Vendored ST3.21 replayer
+                    +---> src/engine/st3_audio_sdl.c    SDL2 audio device + mixer hooks
+                    +---> src/engine/st3_mixer_hooks.h  Mixer-hook prototypes (no st3play edits)
+                    +---> third_party/st3play/          Vendored ST3.21 replayer core
 ```
-
-**Rationale**: Zero external UI-framework coupling, fast C11 builds, pure-logic `ui_state.c` unit-testable without SDL runtime, and full control over ST3-faithful pages and keybindings.
-
-## Core Design
 
 ### 1. Engine Adapter (`src/engine/st3_engine.h`)
 
-Key entry points:
-- `st3_engine_init(mix_rate, mix_buffer_frames, soundcard)` (supports `SOUNDCARD_GUS`, `SOUNDCARD_SBPRO`, `-1` auto-detect)
-- `st3_engine_load_s3m_file(path)` / `st3_engine_load_s3m_mem(data, len)`
-- `st3_engine_play(order)` / `st3_engine_play_at(order, row)` / `st3_engine_stop()` / `st3_engine_toggle_pause()` / `st3_engine_goto(order, row)`
-- `st3_engine_render(stereo_interleaved, frames)` / `st3_engine_render_wav(out_path, rate, max_seconds)`
-- `st3_engine_get_state(&out)` / `st3_engine_lock()` / `st3_engine_unlock()` / `st3_engine_last_error()`
-- `st3_audio_rate()` / `st3_audio_frames()` / `st3_audio_device_name()` / `st3_audio_num_devices()` / `st3_audio_device_name_at(i)` / `st3_audio_set_device(name)` / `st3_audio_reopen()`
-
-Rules:
-- Vendor `st3play` under `third_party/st3play/`; compile core sources only, exclude st3play SDL frontend.
-- Provide mixer-hook prototypes (`openMixer`/`closeMixer`/`lockMixer`/`unlockMixer`) via `src/engine/st3_mixer_hooks.h` without modifying `third_party/st3play/`.
-- Own the SDL audio device in `src/engine/st3_audio_sdl.c` with owned device-name storage and bounded mixing chunks.
-- Free prior `song.patp[]` and PCM `baseptr` allocations under lock before calling `load_st3_from_ram()` unlocked (avoiding close-under-lock deadlocks on failure), and recover cleanly via `initMusic()` on load failure.
+- Owns `st3play` access and lock discipline (`st3_engine_lock()` / `st3_engine_unlock()`), SDL audio device ownership (`src/engine/st3_audio_sdl.c`), bounded mixing chunks, and soundcard selection (`SOUNDCARD_GUS`, `SOUNDCARD_SBPRO`, `-1` auto-detect).
+- Entry points cover init/reinit, S3M file/mem load, play/play_at/play_pattern/stop/toggle_pause/goto, mute/solo/clear, note/loop audition, non-structural live patching, render/WAV export, state polling, and audio device selection/reopen.
+- Frees prior `song.patp[]` and PCM `baseptr` allocations under lock before calling `load_st3_from_ram()` unlocked to avoid deadlocks, recovering cleanly via `initMusic()` on load failure.
+- Phase 9 will extend `st3_engine` with thread-safe per-channel VU/state telemetry and waveform ring buffers to drive the `F5` InfoPage visualizations.
 
 ### 2. Document / Playback Boundary (`src/engine/st3_doc.h`)
 
-S3M bytes are the stable interchange format between editing and `st3play`.
+S3M bytes remain the stable interchange format between editing, saving, and playback:
 
-- **v1 (current)**: `st3_doc_t` owns raw S3M bytes, parsed metadata (including `default_pan`), refreshed parapointers, and unpacked `[pat][64][32]` cells using true S3M sentinels (`0xFF` none, `0xFE` cut). `st3_doc_write_back()` rebuilds a valid paragraph-aligned S3M buffer for save/reload. `st3_doc_load_mem()` and `st3_doc_new_empty()` support in-memory loads and `Ctrl+N`.
-- **v2 (current)**: non-structural edits (pattern cells, orders, globals, PCM loop/vol/c2spd/name, AdLib `D00..D0B`/vol/c2spd/name) patch `st3play` state in-memory under engine lock without reloading or interrupting playback. Structural edits (pattern/instrument add/clone/delete, sample/AdLib creation, soundcard changes) still rebuild via `st3_doc_write_back()` and reload. `st3_doc_write_back()` remains the source of truth for save/export.
+- `st3_doc_t` owns raw S3M bytes, parsed metadata (including `defaultpan252`), refreshed parapointers, and unpacked `[pat][64][32]` cells using true S3M sentinels (`0xFF` none, `0xFE` cut).
+- Non-structural edits (pattern cells, orders, globals, PCM loop/vol/c2spd/name, AdLib `D00..D0B`/vol/c2spd/name) patch `st3play` in-memory under engine lock without interrupting playback.
+- Structural edits (pattern/instrument add/clone/delete, sample/AdLib creation, soundcard changes) rebuild via `st3_doc_write_back()` and reload. `st3_doc_write_back()` remains the source of truth for save/export.
 
 ### 3. GUI System (`src/app/`)
 
-80x25 character-grid UI with per-page cursors (`ord_row`, `ins_row`, F2 `cur_pat`/`cur_row`/`cur_ch`/`cur_field`), `SDL_TEXTINPUT` prompts, and Esc main menu:
+Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/browser/config/render/input separation (`ui_state.c` and `ui_input.c` remain unit-testable without linking `libSDL2`/`st3play`). Phase 6 upgrades `ui_grid` to an authentic **80×50 VGA CP437 8×8 grid** with 3D beveled panels, ST3.21 tan/olive default palette, and the unified ST3 top header while keeping all cross-platform QoL features.
 
-| Screen | ST3 key | Notes |
+### 4. Validation & Parity Testing
+
+- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s and `effects.s3m` 4 s non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only, plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
+- **Unit & fuzz tests (7 CTest targets)**: `smoke_render`, `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver including `Axx`/`Txx`/`Vxx`/`Bxx`/`Cxx`/`D0x`/`SBx`/`SCx`/`SDx` parity checks), `ui_unit` (`tests/test_ui.c`), and `ui_input_unit` (`tests/test_ui_input.c`, headless mocked engine/SDL event dispatch).
+- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including tests. Linux CI runs `doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` (due to upstream `st3play/load.c` `mopen()` leak).
+- **UI & playback reference testing**: `scripts/capture_st3_dosbox.sh` (`--check`, env-configurable `REF`/`ST3_REF_DIR`) captures `ST3.EXE` screens under DOSBox-X/Xvfb into `reference/screenshots/`; parity notes live in `reference/README.md`. Phase 9 adds a DOSBox / DOSBox-X WAV capture harness comparing `st3-clone` audio output against `ST3.EXE` across GUS, SB Pro, and OPL2.
+
+## ST3.21 Parity Gap Matrix (Current State vs Target Parity)
+
+| Screen / Area | Current `st3-clone` | ST3.21 Parity Target |
 |---|---|---|
-| Order List / Global Vars | F1 | Orders, `Enter` open pattern, `Ins/Del`, speed/tempo/global vol (`Shift` increments). |
-| Pattern Editor | F2 | 32 channels (4 visible, 13-char cells, active sub-field highlight, mute marker `*`), qwerty notes with auto-ins & audition, `.` cut, `A-Z` cmd, `[/]`/`Ctrl+Left/Right` switch, `Ctrl+Ins`/`Alt+N` add, `Alt+D` clone, `Ctrl+Del` delete, `Alt+B/E/U/C/O/P/Z/Q/A` block ops, `Alt+M/S/0` mute/solo. |
-| Instrument List | F3 | S3M list + interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and labeled AdLib (`Vol`/`C2Spd`/`D00..D0B` + drum `3-7` ST3.21 note) editor, `Ins` add, `Del` clear, `Ctrl+Del` delete (remaps patterns), `Ctrl+A` init AdLib, `Ctrl+L` open F4 library, `T` audition, `Shift+T` loop audition, `.`/`Space` stop audition, `Enter` rename. |
-| Instrument Library | F4 | Navigable POSIX file browser (`.wav`/`.smp`) loading into target slot. |
-| Info / Play | F5 / Shift+F5 | Song info and song playback. |
-| Play controls | F6/F7/F8 | True pattern-only loop (`F6`), from order (`Shift+F6`), from mark or cursor (`F7`), stop (`F8`). |
-| Status / Setup | F9 / Shift+F9 | Live status and interactive Setup screen (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`, audio device `0/1-8`, save/reset persistent INI config). |
-| Quick Help | F10 | Self-authored key summary matching actual bindings. |
-| Main menu / dialogs | Esc | `N`/`L`/`S`/`W`/`E`/`Q` menu plus modal Load / Save As / Export WAV file browser (`Ctrl+R`/`Ctrl+W`/`Ctrl+E`, `N` filename, `T` text prompt). |
-
-### 4. Validation
-
-- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s, `effects.s3m` 4 s non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only (no NumPy required), plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
-- **Unit & fuzz tests**: `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `ui_unit` (`tests/test_ui.c`), `ui_input_unit` (`tests/test_ui_input.c`, headless mocked engine/SDL event dispatch), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver including S3M effect parity checks for `Axx`/`Txx`/`Vxx`/`Bxx`/`Cxx`/`D0x`/`SBx`/`SCx`/`SDx`), and `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`, corpus + random + SCRM-stamped buffers).
-- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including test executables; CI runs Linux (`doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` due to upstream `st3play/load.c` `mopen()` leak), macOS, and Windows (MSYS2 UCRT64).
-- **UI reference capture**: `scripts/capture_st3_dosbox.sh` (env-configurable `REF`/`ST3_REF_DIR`, `--check`) stores DOSBox-X screenshots of ST3 3.21 screens under gitignored `reference/screenshots/`; parity notes recorded in `reference/README.md`.
+| **Display Grid & Theme** | 80×25, built-in 5×7 font, ST3 Blue default + 3 presets | 80×50 CP437 8×8 font, 3D beveled tan/olive default palette (preserving presets & thin/bold option), unified top header (`Song`/`Instrument`/`Order`/`Pattern`/`Row`/`Channel`/`File`/`Chord`/`C.Tempo`/`C.Speed`/`Baseoctave`, memory readout, 3-line shortcut strip) |
+| **F1 — Order List & Variables** | Order list + 3 globals (`speed`/`tempo`/`global_vol`) | 32-row orders, 32 channel mappings (`L1..R8`, `A1..A9`, `--`) + per-channel default pan (`defaultpan252`), full `Init`/`Current` Global Variables (`Tempo`, `Speed`, `GlobalVol`, `MasterVol`, `Vol0 Optimizations`, `Force Amiga Limits`, `Fast volumeslides`, `MOD edit mode`, `UltraClick-removal`, `Enable Stereo`), inline `Song` box, `G` jump-to-pattern |
+| **F2 — Pattern Editor** | 4 ch × 15 rows, 13-char cells, mute marker `*` | 5 ch (`01: L1`..`05: L3`) × 32 rows, configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), bottom edit mask (`^^^ ^^`) & polychannel `M`, stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight |
+| **F2 — Editing & Area Commands** | Basic QWERTY notes, `.`, `A-Z`, `[/]`, 9 block ops, `Alt+M/S/0` mute/solo | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode, Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, `Ctrl+Enter`/`Ctrl+Bksp` pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` |
+| **F3 — Instrument List** | 10-row list + bottom PCM/AdLib editor, `Ins`/`Del`/`Ctrl+Del`/`Ctrl+A`/`Ctrl+L`/`T`/`Shift+T`/`.` | 32-row list + right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) save (`Alt+O`/`Alt+W`), sample tools (`Alt+M` maximize, `Alt+A` flip, `Alt+X`/`Alt+S` exchange/swap, `Alt+V` text view, cut at loop end, C4Spd `+ - * /`), full OPL2 FM bitfield editor |
+| **F4 — Instrument Library** | Full-page `.wav`/`.smp` POSIX/Win32 browser | Dual-pane ST3 library with `SCRS`/`SCRI` header inspection, `Alt+G` cd, `F3 -> Enter`/`F4` workflow (keeping direct `F4` as QoL) |
+| **F5 — InfoPage** | Static module metadata | Live 4/8/16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`) + bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-` |
+| **F9 / Shift+F9 / F10 / Esc** | Basic status, Setup (6 rows + device), single help screen, 6-item Esc menu | `F9` song memory breakdown + engine status; `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmation dialogs + UI `Ctrl+P` length dialog stopping playback per `WHATSNEW.321` |
+| **Playback & S3M Format** | 9-effect parity checks on vendored `st3play` | Full S3M header flags/channels/panning, `.SMP`/`.S3I` (`SCRS`/`SCRI`) I/O, complete `A`–`Z`/`S1x`–`SEx` parity matrix, DOSBox/DOSBox-X golden WAV comparisons (`ARMANI.S3M`, `EXAMPLE.SMP`, synthetic test modules across GUS, SB Pro, OPL2), and evaluation of `st3play` hardening vs native replayer work (including AdLib percussion drums 3–7) |
 
 ## Milestones
 
-### Phase 0 — Legal/provenance scaffold
+### Completed Foundation (Phases 0–5)
 
-- [x] Create `docs/PLAN.md`.
-- [x] Add GPL-2.0-or-later project license.
-- [x] Add `THIRD_PARTY_NOTICES.md` with st3play BSD notice and upstream pins.
-- [x] Add `reference/README.md` describing reference-only materials and gitignore policy.
-- [x] Add initial directory layout and build scaffold.
+#### Phase 0 — Legal/provenance scaffold
+- [x] Project license (`GPL-2.0-or-later`), `THIRD_PARTY_NOTICES.md`, `reference/README.md` gitignore policy, and CMake build scaffold.
 
-### Phase 1 — Runnable shell + engine vendor
+#### Phase 1 — Runnable shell + engine vendor
+- [x] Vendored pinned `st3play` core under `third_party/st3play/` with SDL2 frontend excluded and `src/engine/st3_mixer_hooks.h` for GCC 14+ compatibility.
+- [x] Minimal ST3-style SDL2 text-grid shell and CLI (`--save-s3m`, `--render-wav`).
 
-- [x] Vendor st3play pinned source files needed for playback/rendering.
-- [x] Add CMake build for SDL2 app.
-- [x] Implement minimal ST3-style text-grid shell window using SDL2.
-- [x] Add engine adapter skeleton and compile st3play sources.
-- [x] Provide CLI args for loading an S3M, `--save-s3m`, and `--render-wav`.
+#### Phase 2 — Playback MVP
+- [x] SDL2 audio device/callback (`st3_audio_sdl.c`), load/play/pause/stop/seek controls, live status fields, and fixed-window WAV render checks.
 
-### Phase 2 — Playback MVP
+#### Phase 3 — Document/editing MVP
+- [x] `st3_doc` S3M codec (true sentinels, SCRM checks, `defaultpan252`, `patDataLen`, refreshed parapointers, safe PCM bounds, `st3_doc_load_mem`, `st3_doc_new_empty`, in-place save fix).
+- [x] Initial F1–F3 editing, undo/redo (`Ctrl+Z`/`Ctrl+Y`), and live in-memory patching under engine lock for non-structural edits (reload fallback for structural edits).
 
-- [x] SDL audio callback calling `st3_engine_render`/`musmixer` (SDL audio device).
-- [x] Load/play/pause/stop/seek S3M files (`F5`/`F6`/`F7`/`Space`/`F8`, `Left`/`Right`/`Home`).
-- [x] Mirror order/pattern/row/speed/tempo/voices in status UI (live state).
-- [x] WAV render parity check against st3play reference harness (fixed-window; `ARMANI.S3M` loops, so renders are capped/loop-detected).
+#### Phase 4 — Initial UI coverage
+- [x] Modularized `src/app/` (`ui_grid`, `ui_state`, `ui_browser`, `ui_config`, `ui_render`, `ui_input`, `main`) covering F1–F5, F9, Shift+F9, F10, and Esc menu (`N`/`L`/`S`/`W`/`E`/`Q`).
+- [x] File browser for `.wav`/`.smp` and Load/Save As/Export WAV dialogs, persistent INI config, true `F6` pattern loop, basic F2 block ops, mute/solo, F3 clear/delete/audition/loop-audition, and labeled AdLib `D00..D0B` editor.
 
-### Phase 3 — Document/editing MVP
+#### Phase 5 — Quality and packaging
+- [x] `ST3_SANITIZE=ON` ASan/UBSan option, 7 CTest targets (`smoke_render`, `doc_unit`, `doc_unit_roundtrip`, `fuzz_doc_smoke`, `engine_unit`, `ui_unit`, `ui_input_unit`), `tests/corpus/effects.s3m`, and stdlib-only `smoke_render.sh`.
+- [x] Cross-platform CI workflow (Linux/macOS/Windows MSYS2 UCRT64), packaging scripts (`package-linux.sh`, `package-macos.sh`, `package-windows.sh`), Win32 portability, portable `scripts/capture_st3_dosbox.sh`, and initial `docs/USER_GUIDE.md`.
 
-- [x] S3M load/save through document model (`st3_doc`: true S3M note/volume sentinels, SCRM validation, `defaultpan252` preservation, spec-compliant `patDataLen`, refreshed parapointers after `st3_doc_write_back`, typed block layout, safe PCM copy bounds, `st3_doc_load_mem`, `st3_doc_new_empty`).
-- [x] Pattern editor: qwerty note entry + note cut, `A-Z` effect command entry, hex ins/vol/info with field guards/highlighting, full 13-char cell render, pattern switching (`F1 Enter`, `[/]`, `Ctrl+Left/Right`), 32-channel windowed view, octave/step controls.
-- [x] Order editing: hex edit, insert/delete, live reload, undo for value edits.
-- [x] Instrument list: type/name view, rename prompt.
-- [x] Global/header editing: song name, speed/tempo/global vol edits, save-as.
-- [x] Undo/redo command stack (`Ctrl+Z`/`Ctrl+Y`) for cell, order, and global edits.
-- [x] Live edit while playing: in-memory patching under engine lock for patterns, orders, globals, PCM params/loop unroll, and AdLib `D00..D0B` (with fallback reload for structural edits); `Ctrl+S`/Save As saves without interrupting playback; soundcard preference/reinit preserving mutes (`engine_unit` coverage).
+### Parity Roadmap (Phases 6–10)
 
-### Phase 4 — ST3 UI coverage
+#### Phase 6 — Reference Baseline & Authentic 80×50 ST3 Visual Shell
+- [ ] Re-run `scripts/capture_st3_dosbox.sh` against local `reference/scrmt321/ST3.EXE` to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and verify the full screen manifest.
+- [ ] Use REA MCP server + DOSBox-X dumps/captures as needed to extract exact ST3.21 default palette RGB values, CP437 bevel geometry, and undocumented UI details.
+- [ ] Upgrade `ui_grid` to an 80×50 VGA text grid with CP437 8×8 font, 3D beveled panels, authentic ST3.21 tan/olive default palette (retaining presets & thin/bold option), and the unified ST3 top header + shortcut strip.
 
-- [x] F1-F5/F9/F10 pages present and modularized under `src/app/` (`ui_grid`, `ui_state`, `ui_browser`, `ui_render`, `ui_input`, `main`) with `ui_unit` coverage.
-- [x] Core ST3 tracker workflow implemented: true `F6` pattern-only loop, pattern add/clone/delete with order remap, F2 block editing (mark/copy/overwrite-paste/mix-paste/clear/transpose), channel mute/solo/clear, stopped PCM & AdLib note audition.
-- [x] Navigable POSIX file browser (`src/app/ui_browser.{h,c}`) wired into `F4` Instrument Library (`.wav`/`.smp` import) and modal `Esc`/`Ctrl+R`/`Ctrl+W` Load/Save As dialogs (`T` text fallback, `N` Save As filename).
-- [x] `F3` interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and labeled AdLib (`Vol`/`C2Spd`/`D00..D0B` + drum `3-7` note) editor with `Ins` add, `Del` clear, `Ctrl+Del` delete (pattern remap), `Ctrl+A` AdLib init, `Ctrl+L` open F4 library, `T` audition, `Shift+T` loop audition, and `.`/`Space` stop audition; GUI WAV export (`Esc -> E` / `Ctrl+E`).
-- [x] Setup screen (`Shift+F9`) split from status with soundcard selection (GUS/SB Pro/Auto), mix rate/buffer reinit, 4 palettes, thin/bold 5x7 font toggle, window scale (`1x-3x`), audio device selection (`0/1-8`), and persistent INI config (`src/app/ui_config.{h,c}`).
+#### Phase 7 — Screen-by-Screen UI Parity (`F1`, `F2`, `F3`, `F4`, `F9`, `Shift+F9`, `F10`, `Esc`)
+- [ ] `F1` Order List & Variables: 32-row orders, 32-channel mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + header flags, inline `Song` box, `G` jump-to-pattern, and live engine sync.
+- [ ] `F2` Pattern Editor layout: 5-channel × 32-row grid, configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), bottom edit mask & polychannel indicators, stationary channels (`Alt+T`/`Alt+R`), and `MOD edit mode` highlight.
+- [ ] `F3` Instrument List & `F4` Library: 32-row list + right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor, and dual-pane `F4` Library (`Alt+G`).
+- [ ] `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog (stopping playback per `WHATSNEW.321`).
 
-### Phase 5 — Quality and packaging
+#### Phase 8 — ST3 Keybinding & Pattern Editing Parity
+- [ ] Complete `F2` entry/navigation bindings: edit mask (`,`, `.`, `1` key-off), `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`.
+- [ ] Complete ST3 area/block commands (`Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K`), align channel muting to `Alt+F1..F8`/`Alt+F9`/`Alt+F10` (with non-colliding QoL solo), and add Chord mode, Default note playing (`Shift+Q..L`), Polychannel mode (`Alt+N`, `Bksp`), and pattern snapshot undo (`Ctrl+Enter`/`Ctrl+Bksp`) alongside `Ctrl+Z`/`Ctrl+Y`.
+- [ ] Expand `ui_unit` and `ui_input_unit` to cover every screen layout rule and ST3 keybinding.
 
-- [x] ASan/UBSan build option, cross-platform CI workflow (Linux/macOS/Windows MSYS2 UCRT64), CTest smoke/unit/fuzz-smoke/engine/ui tests added (mixer-hook declarations via `src/engine/st3_mixer_hooks.h` for GCC 14+ compatibility without patching `third_party/st3play`; all test binaries built via CMake and instrumented under `ST3_SANITIZE=ON`; `smoke_render.sh` uses Python stdlib only).
-- [x] Seed S3M corpus and fuzz-smoke harness added with no hardcoded user paths; `smoke_render.sh` exercises the in-repo S3M corpus (`note.s3m`, `empty.s3m`, `adlib.s3m`) plus optional external fixtures (long-running fuzzer still optional).
-- [x] Cross-platform packaging scripts (`package-linux.sh`, `package-macos.sh`, `package-windows.sh`) and release workflow jobs added; Win32 portability added for browser, config, and unit/fuzz tests.
-- [x] Portable `scripts/capture_st3_dosbox.sh` (`--check`, env-configurable `REF`/`ST3_REF_DIR`, splash/Esc sequence fixes, deduplicated manifest) and verified ST3 3.21 screen parity notes in `reference/README.md`.
-- [x] README/plan/notices updated; user guide added (`docs/USER_GUIDE.md`).
+#### Phase 9 — `F5` InfoPage Visualizations & Full Playback Parity
+- [ ] Expose thread-safe per-channel state/VU telemetry and waveform ring buffers from `src/engine/st3_engine.{h,c}`.
+- [ ] Implement `F5` InfoPage (`4`/`8`/`6` upper equalizers + `Track-5/8/18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`, `Ctrl+T`, `Alt+S`, `PgUp`/`PgDn`, `Left`/`Right`, `+/-`).
+- [ ] Build a DOSBox / DOSBox-X playback parity harness recording reference audio from `ST3.EXE` (GUS, SB Pro, OPL2) on `ARMANI.S3M`, `EXAMPLE.SMP`, and synthetic S3M effect test suites (`A`–`Z`, `S1x`–`SEx`), verifying `st3-clone` against both `ST3.EXE` and `st3play`.
+- [ ] Evaluate hardening or extending/replacing `st3play` components (using `st3play` and REA analysis of `ST3.EXE` as references) to resolve upstream UBSan/leak issues, global state, and AdLib percussion drums 3–7 if needed for full parity.
+
+#### Phase 10 — Release Readiness, Cross-Platform CI & Parity Sign-Off
+- [ ] Push `main` and verify Linux/macOS/Windows CI workflows and release packaging (`package-*.sh`).
+- [ ] Update `docs/USER_GUIDE.md` into a complete ST3.21 + QoL user manual.
+- [ ] Complete side-by-side UI screenshot and audio parity sign-off against `ST3.EXE` in DOSBox / DOSBox-X.
 
 ## Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| st3play globals/not reentrant | Crashes/races during edit+play | Single engine owner, recursive SDL lock discipline, narrow adapter. |
-| st3play "reference only" quality | Playback bugs/sanitizer findings | Fuzzing, bounds checks, golden audio tests, isolate failures. |
-| Upstream st3play leaks/UB | Cannot run full LSan/UBSan on playback in CI | Track separately; keep `doc_unit`/`ui_unit`/`fuzz_doc_smoke` strict under ASan+UBSan+LSan. |
-| ST3.EXE packed binary | Hard to use as implementation reference | Use `ST3.DOC`/`TECH.DOC` and DOSBox behavior capture, not static decomp. |
-| Scope creep | Never ships | v1 target: load/play/edit/save S3M with ST3-style core screens on custom SDL2 grid UI. |
+| 80×50 visual/keybinding migration regressions | Broken layout, tests, or muscle memory | Keep `ui_state`/`ui_input` decoupled; gate changes with `ui_unit`, `ui_input_unit`, and DOSBox-X side-by-side visual diffs. |
+| ST3 keybinding collisions with existing QoL shortcuts | Confusing controls or lost ST3 parity | Align core bindings to `ST3.DOC` (e.g., `Alt+F1..F10` mutes); document any intentional QoL aliases explicitly. |
+| Packed `ST3.EXE` static disassembly limits | Ambiguous undocumented behavior | Combine REA MCP server analysis of unpacked DOSBox-X memory dumps with scripted DOSBox / DOSBox-X UI and audio captures. |
+| `st3play` globals, leaks, and missing drums 3–7 | Races, sanitizer limits, or AdLib parity gaps | Maintain strict engine/audio lock discipline; track upstream quirks separately (`doc_unit`/`ui_unit`/`ui_input_unit`/`fuzz_doc_smoke` strict under ASan+UBSan+LSan); extend or replace components using `st3play` + `ST3.EXE` as reference. |
+| Cross-platform exception drift | Unintended divergence from ST3.21 | Keep all deviations inside the explicit Cross-Platform Exceptions and QoL sections above; verify against `ST3.EXE` before diverging. |
 
 ## Immediate Next Implementation Steps
 
-1. Push `main` and verify Linux/macOS/Windows CI runs on GitHub Actions.
-2. Re-run `scripts/capture_st3_dosbox.sh` once `ST3.EXE` is available locally to replace the duplicate `esc-menu`, `f5-shift-play`, and `f8-stop` draft captures.
+1. Refresh DOSBox-X captures using local `reference/scrmt321/ST3.EXE` (`bash scripts/capture_st3_dosbox.sh`) to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and lock in a complete visual reference set.
+2. Use REA + DOSBox-X captures as needed to confirm exact ST3.21 palette RGB values, CP437 bevel geometry, and header layout, then implement **Phase 6** (80×50 VGA grid, CP437 8×8 font, beveled tan/olive default palette, unified top header).
+3. Implement **Phase 7a** (`F1` Order List, 32-channel mapping & default pan, full `Init`/`Current` Global Variables, and live engine sync).
+4. Progress through **Phases 7b–9** (`F2`/`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
+5. Push `main` and verify Linux/macOS/Windows GitHub Actions CI runs.
