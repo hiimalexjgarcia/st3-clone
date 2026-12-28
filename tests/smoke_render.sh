@@ -57,6 +57,7 @@ PY
 check_corpus_file note 1 8
 check_corpus_file empty 0 2
 check_corpus_file adlib 0 2
+check_corpus_file effects 1 4
 
 FIXTURE="${ST3_TEST_S3M:-}"
 ARMANI="${ST3_TEST_ARMANI:-$ROOT/reference/scrmt321/ARMANI.S3M}"

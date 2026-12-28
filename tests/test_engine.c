@@ -7,11 +7,264 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static int make_temp_wav_path(char out_path[260]) {
+    char dir[MAX_PATH];
+    DWORD n = GetTempPathA((DWORD)sizeof(dir), dir);
+    if (n == 0 || n >= (DWORD)sizeof(dir)) return -1;
+    if (GetTempFileNameA(dir, "swv", 0, out_path) == 0) return -1;
+    return 0;
+}
+#else
+#include <unistd.h>
+static int make_temp_wav_path(char out_path[260]) {
+    strcpy(out_path, "/tmp/st3-eng-wav-XXXXXX");
+    int fd = mkstemp(out_path);
+    if (fd < 0) return -1;
+    close(fd);
+    return 0;
+}
+#endif
+
 static int check(int cond, const char *msg) {
     if (!cond) {
         fprintf(stderr, "FAIL: %s (last_err=%s)\n", msg, st3_engine_last_error());
         return 1;
     }
+    return 0;
+}
+
+static int build_fx_doc(st3_doc_t *doc, int num_pats) {
+    if (st3_doc_new_empty(doc) != 0) return -1;
+    uint8_t sine[64];
+    for (int i = 0; i < 64; i++) {
+        int v = (i < 32) ? (128 + i * 3) : (128 + (63 - i) * 3 - 96);
+        sine[i] = (uint8_t)v;
+    }
+    if (st3_doc_load_pcm_mem(doc, 1, sine, sizeof(sine), 8363u, "Sine") != 0) return -1;
+    if (st3_doc_set_instrument_params(doc, 1, 64, 8363u, 0, 64, 1) != 0) return -1;
+    while ((int)doc->pat_num < num_pats) {
+        if (st3_doc_add_pattern(doc) < 0) return -1;
+    }
+    return 0;
+}
+
+static int load_and_start_fx(st3_doc_t *doc) {
+    if (st3_doc_write_back(doc) != 0) return -1;
+    if (st3_engine_load_s3m_mem(doc->data, doc->len) != 0) return -1;
+    st3_engine_play_at(0, 0);
+    return 0;
+}
+
+static int render_peak_chunks(int16_t *pcm, int total_frames) {
+    int peak = 0;
+    while (total_frames > 0) {
+        int n = total_frames > 256 ? 256 : total_frames;
+        st3_engine_lock();
+        st3_engine_render(pcm, n);
+        st3_engine_unlock();
+        for (int i = 0; i < n * 2; i++) {
+            int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+            if (v > peak) peak = v;
+        }
+        total_frames -= n;
+    }
+    return peak;
+}
+
+static int render_span_chunks(int16_t *pcm, int total_frames) {
+    int min_l = 32767, max_l = -32768;
+    int min_r = 32767, max_r = -32768;
+    while (total_frames > 0) {
+        int n = total_frames > 256 ? 256 : total_frames;
+        st3_engine_lock();
+        st3_engine_render(pcm, n);
+        st3_engine_unlock();
+        for (int i = 0; i < n; i++) {
+            int l = pcm[i * 2];
+            int r = pcm[i * 2 + 1];
+            if (l < min_l) min_l = l;
+            if (l > max_l) max_l = l;
+            if (r < min_r) min_r = r;
+            if (r > max_r) max_r = r;
+        }
+        total_frames -= n;
+    }
+    int span_l = max_l - min_l;
+    int span_r = max_r - min_r;
+    return span_l > span_r ? span_l : span_r;
+}
+
+static int test_s3m_effects_parity(int16_t *pcm) {
+    st3_engine_state_t st;
+    if (check(st3_engine_init(44100, 1024, 0) == 0, "fx init GUS")) return 1;
+
+    /* 10a. Axx / Txx / Vxx */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx ATV doc")) return 1;
+        st3_cell_t *c0 = st3_doc_cell(&doc, 0, 0, 0);
+        st3_cell_t *c1 = st3_doc_cell(&doc, 0, 0, 1);
+        st3_cell_t *c2 = st3_doc_cell(&doc, 0, 0, 2);
+        c0->cmd = 1; c0->info = 0x03; /* A03 */
+        c1->cmd = 20; c1->info = 0x96; /* T96 (150 BPM) */
+        c2->cmd = 22; c2->info = 0x20; /* V20 (32) */
+        if (check(load_and_start_fx(&doc) == 0, "fx ATV start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        (void)render_peak_chunks(pcm, 1024);
+        st3_engine_get_state(&st);
+        if (check(st.speed == 3 && st.tempo == 150 && st.global_volume == 32, "A03/T96/V20 state")) return 1;
+
+        /* Vxx applies on tick > 0 in ST3.21 (sotherjmp) and affects subsequent note triggers */
+        if (check(build_fx_doc(&doc, 1) == 0, "fx V00 doc")) return 1;
+        st3_cell_t *v0 = st3_doc_cell(&doc, 0, 0, 0);
+        st3_cell_t *v1 = st3_doc_cell(&doc, 0, 0, 1);
+        st3_cell_t *n = st3_doc_cell(&doc, 0, 1, 0);
+        v0->cmd = 1; v0->info = 0x02; /* A02 */
+        v1->cmd = 22; v1->info = 0x00; /* V00 */
+        n->note = 0x40; n->ins = 1; n->vol = 64;
+        if (check(load_and_start_fx(&doc) == 0, "fx V00 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        /* song.np_row advances before row 1's donotes(), so wait for st.row >= 2
+         * to guarantee row 1 triggered 1+ tick earlier and settled past the GUS 1->0 ramp */
+        for (int i = 0; i < 60; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.row >= 2) break;
+        }
+        if (check(st.row >= 2 && st.global_volume == 0, "V00 reached row 2 with global_volume 0")) return 1;
+        if (check(render_peak_chunks(pcm, 2048) <= 2, "V00 silences subsequent note")) return 1;
+
+        if (check(build_fx_doc(&doc, 1) == 0, "fx V40 doc")) return 1;
+        v0 = st3_doc_cell(&doc, 0, 0, 0);
+        v1 = st3_doc_cell(&doc, 0, 0, 1);
+        n = st3_doc_cell(&doc, 0, 1, 0);
+        v0->cmd = 1; v0->info = 0x02; /* A02 */
+        v1->cmd = 22; v1->info = 0x40; /* V40 */
+        n->note = 0x40; n->ins = 1; n->vol = 64;
+        if (check(load_and_start_fx(&doc) == 0, "fx V40 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        for (int i = 0; i < 60; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.row >= 2) break;
+        }
+        if (check(st.row >= 2 && st.global_volume == 64, "V40 reached row 2 with global_volume 64")) return 1;
+        if (check(render_peak_chunks(pcm, 2048) > 100, "V40 renders subsequent note loud")) return 1;
+    }
+
+    /* 10b. Cxx BCD pattern break */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 2) == 0, "fx Cxx doc")) return 1;
+        doc.ord_num = 3;
+        doc.orders[0] = 0; doc.orders[1] = 1; doc.orders[2] = 255;
+        st3_doc_cell(&doc, 0, 0, 0)->cmd = 1;  st3_doc_cell(&doc, 0, 0, 0)->info = 0x01; /* A01 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 3;  st3_doc_cell(&doc, 0, 0, 1)->info = 0x12; /* C12 (BCD 12) */
+        if (check(load_and_start_fx(&doc) == 0, "fx Cxx start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        bool hit_pat1 = false;
+        int first_row = -1;
+        for (int i = 0; i < 100; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.pattern == 1) { hit_pat1 = true; first_row = st.row; break; }
+        }
+        if (check(hit_pat1 && st.order == 1 && first_row == 12, "C12 breaks to row 12 decimal")) return 1;
+    }
+
+    /* 10c. Bxx order jump */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 3) == 0, "fx Bxx doc")) return 1;
+        doc.ord_num = 4;
+        doc.orders[0] = 0; doc.orders[1] = 1; doc.orders[2] = 2; doc.orders[3] = 255;
+        st3_doc_cell(&doc, 0, 0, 0)->cmd = 1; st3_doc_cell(&doc, 0, 0, 0)->info = 0x01; /* A01 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 2; st3_doc_cell(&doc, 0, 0, 1)->info = 0x02; /* B02 */
+        if (check(load_and_start_fx(&doc) == 0, "fx Bxx start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        bool jumped = false;
+        for (int i = 0; i < 100; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.order != 0 || st.pattern != 0) { jumped = true; break; }
+        }
+        if (check(jumped && st.order == 2 && st.pattern == 2, "B02 jumps to order 2 pat 2")) return 1;
+    }
+
+    /* 10d. SCx note cut & D0x volume slide down */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx SC1 doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 1; r0->info = 0x06;
+        st3_cell_t *r1 = st3_doc_cell(&doc, 0, 1, 0);
+        r1->cmd = 19; r1->info = 0xC1; /* SC1 */
+        if (check(load_and_start_fx(&doc) == 0, "fx SC1 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        int row0_span = render_span_chunks(pcm, 1024);
+        if (check(row0_span > 500, "SC1 oscillating on row 0")) return 1;
+        for (int i = 0; i < 80; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.row >= 2) break;
+        }
+        if (check(render_span_chunks(pcm, 2048) <= 4, "SC1 stops oscillation after row 1 cut")) return 1;
+
+        if (check(build_fx_doc(&doc, 1) == 0, "fx D0F doc")) return 1;
+        r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 4; r0->info = 0x0F; /* D0F */
+        if (check(load_and_start_fx(&doc) == 0, "fx D0F start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        int tick0_peak = render_peak_chunks(pcm, 512);
+        if (check(tick0_peak > 500, "D0F loud on tick 0")) return 1;
+        for (int i = 0; i < 60; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (st.row >= 1) break;
+        }
+        if (check(render_peak_chunks(pcm, 2048) <= 2, "D0F slid volume to silence by row 1")) return 1;
+    }
+
+    /* 10e. SBx pattern loop */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx SBx doc")) return 1;
+        st3_doc_cell(&doc, 0, 0, 0)->cmd = 1;  st3_doc_cell(&doc, 0, 0, 0)->info = 0x01; /* A01 */
+        st3_doc_cell(&doc, 0, 2, 0)->cmd = 19; st3_doc_cell(&doc, 0, 2, 0)->info = 0xB0; /* SB0 */
+        st3_doc_cell(&doc, 0, 4, 0)->cmd = 19; st3_doc_cell(&doc, 0, 4, 0)->info = 0xB2; /* SB2 */
+        if (check(load_and_start_fx(&doc) == 0, "fx SBx start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        int prev_row = -1;
+        int visits_row2 = 0;
+        for (int i = 0; i < 200; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_state(&st);
+            if (prev_row != 2 && st.row == 2) visits_row2++;
+            prev_row = st.row;
+            if (st.row >= 6) break;
+        }
+        if (check(visits_row2 == 3, "SB2 loops row 2..4 three times total")) return 1;
+    }
+
+    /* 10f. SDx note delay */
+    {
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx SD3 doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 19; r0->info = 0xD3; /* SD3 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06; /* A06 */
+        if (check(load_and_start_fx(&doc) == 0, "fx SD3 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        int early_peak = render_peak_chunks(pcm, 1200);
+        int late_peak = render_peak_chunks(pcm, 3000);
+        if (check(early_peak <= 2, "SD3 silent before tick 3")) return 1;
+        if (check(late_peak > 500, "SD3 triggers loud at tick 3")) return 1;
+    }
+
+    st3_engine_shutdown();
     return 0;
 }
 
@@ -194,6 +447,81 @@ int main(int argc, char **argv) {
         st3_engine_get_state(&st);
         if (check(aud_opl_max > 50, "AdLib audition non-silent")) return 1;
         if (check(!st.playing && st.row == row_before, "AdLib audition kept stopped state and row")) return 1;
+
+        /* 6b. Loop audition, live loop patch while auditioning, stop-audition, Space-stops-audition, WAV export */
+        st3_engine_stop();
+        st3_engine_audition_loop(0, 0x40, 1, 64);
+        st3_engine_get_state(&st);
+        if (check(st.auditioning && !st.playing, "audition_loop sets auditioning")) return 1;
+        int loop_aud_max = 0;
+        for (int blk = 0; blk < 4; blk++) {
+            st3_engine_lock();
+            st3_engine_render(pcm, 1024);
+            st3_engine_unlock();
+            for (int i = 0; i < 1024 * 2; i++) {
+                int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+                if (v > loop_aud_max) loop_aud_max = v;
+            }
+        }
+        if (check(loop_aud_max > 100, "loop audition non-silent")) return 1;
+
+        if (check(st3_engine_patch_instrument_pcm(1, 56, 8363u, 8, 56, 1, "LoopPatch") == 0,
+                  "live loop patch during audition")) return 1;
+        int loop_patch_max = 0;
+        for (int blk = 0; blk < 4; blk++) {
+            st3_engine_lock();
+            st3_engine_render(pcm, 1024);
+            st3_engine_unlock();
+            for (int i = 0; i < 1024 * 2; i++) {
+                int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+                if (v > loop_patch_max) loop_patch_max = v;
+            }
+        }
+        if (check(loop_patch_max > 100, "loop audition non-silent after live patch")) return 1;
+
+        st3_engine_stop_audition();
+        st3_engine_get_state(&st);
+        if (check(!st.auditioning && !st.playing, "stop_audition clears auditioning")) return 1;
+        int after_stop_max = 0;
+        for (int blk = 0; blk < 2; blk++) {
+            st3_engine_lock();
+            st3_engine_render(pcm, 1024);
+            st3_engine_unlock();
+            for (int i = 0; i < 1024 * 2; i++) {
+                int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+                if (v > after_stop_max) after_stop_max = v;
+            }
+        }
+        if (check(after_stop_max <= 2, "silence after stop_audition")) return 1;
+
+        st3_engine_audition_note(0, 0x40, 1, 64);
+        st3_engine_get_state(&st);
+        if (check(st.auditioning, "audition active before toggle_pause")) return 1;
+        st3_engine_toggle_pause();
+        st3_engine_get_state(&st);
+        if (check(!st.auditioning && !st.playing, "toggle_pause stops audition")) return 1;
+
+        char wav_path[260];
+        if (check(make_temp_wav_path(wav_path) == 0, "make_temp_wav_path")) return 1;
+        if (check(st3_engine_render_wav(wav_path, 44100, 1) == 0, "render_wav with open SDL audio")) {
+            remove(wav_path);
+            return 1;
+        }
+        FILE *wf = fopen(wav_path, "rb");
+        uint8_t whdr[12] = {0};
+        size_t got = 0;
+        long wsize = 0;
+        if (wf) {
+            fseek(wf, 0, SEEK_END);
+            wsize = ftell(wf);
+            fseek(wf, 0, SEEK_SET);
+            got = fread(whdr, 1, sizeof(whdr), wf);
+            fclose(wf);
+        }
+        remove(wav_path);
+        if (check(got == sizeof(whdr) && wsize > 44 &&
+                  memcmp(whdr, "RIFF", 4) == 0 && memcmp(whdr + 8, "WAVE", 4) == 0,
+                  "exported WAV header and size valid")) return 1;
     }
 
     /* 7. Mute / Solo / Clear mutes */
@@ -390,6 +718,7 @@ int main(int argc, char **argv) {
     if (check(st.soundcard == 1, "soundcard honored as SBPRO")) return 1;
 
     st3_engine_shutdown();
+    if (test_s3m_effects_parity(pcm) != 0) return 1;
     SDL_Quit();
     printf("ok\n");
     return 0;

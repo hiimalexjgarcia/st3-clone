@@ -22,7 +22,7 @@ jobs:
       - name: build asan
         run: cmake --build build-asan -j
       - name: test asan (unit/fuzz only)
-        run: ctest --test-dir build-asan -R "doc_unit|ui_unit|fuzz_doc_smoke" --output-on-failure
+        run: ctest --test-dir build-asan -R "doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke" --output-on-failure
       - name: test asan engine (LSan disabled for upstream load.c leak)
         run: ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_engine tests/corpus/note.s3m
 

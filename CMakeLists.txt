@@ -148,6 +148,23 @@ target_include_directories(test_ui PRIVATE
 target_link_libraries(test_ui PRIVATE st3_doc)
 target_compile_options(test_ui PRIVATE ${ST3_WARN_FLAGS})
 
+add_executable(test_ui_input
+    tests/test_ui_input.c
+    src/app/ui_input.c
+    src/app/ui_state.c
+    src/app/ui_browser.c
+    src/app/ui_config.c
+)
+target_include_directories(test_ui_input PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${ST3_SDL2_INCLUDES}
+)
+if(WIN32)
+    target_compile_definitions(test_ui_input PRIVATE SDL_MAIN_HANDLED)
+endif()
+target_link_libraries(test_ui_input PRIVATE st3_doc)
+target_compile_options(test_ui_input PRIVATE ${ST3_WARN_FLAGS})
+
 add_executable(test_engine
     tests/test_engine.c
     src/engine/st3_engine.c
@@ -175,7 +192,7 @@ target_compile_options(test_engine PRIVATE ${ST3_WARN_FLAGS})
 option(ST3_SANITIZE "Enable ASan+UBSan" OFF)
 
 if(ST3_SANITIZE AND NOT MSVC)
-    foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_ui test_engine)
+    foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_ui test_ui_input test_engine)
         target_compile_options(${_tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${_tgt} PRIVATE -fsanitize=address,undefined)
     endforeach()
@@ -196,3 +213,5 @@ add_test(NAME engine_unit
     COMMAND $<TARGET_FILE:test_engine> ${CMAKE_CURRENT_SOURCE_DIR}/tests/corpus/note.s3m)
 add_test(NAME ui_unit
     COMMAND $<TARGET_FILE:test_ui>)
+add_test(NAME ui_input_unit
+    COMMAND $<TARGET_FILE:test_ui_input>)

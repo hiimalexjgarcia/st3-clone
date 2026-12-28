@@ -1,0 +1,764 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "app/ui_input.h"
+#include "engine/st3_engine.h"
+
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>
+#include <windows.h>
+static int make_temp_dir(const char *tag, char out[260]) {
+    static unsigned seq = 0;
+    char base[MAX_PATH];
+    DWORD n = GetTempPathA((DWORD)sizeof(base), base);
+    if (n == 0 || n >= (DWORD)sizeof(base)) return -1;
+    for (int i = 0; i < 64; i++) {
+        snprintf(out, 260u, "%s%s-%lu-%u", base, tag, (unsigned long)GetCurrentProcessId(), ++seq);
+        if (_mkdir(out) == 0) return 0;
+    }
+    return -1;
+}
+static int test_rmdir(const char *p) { return _rmdir(p); }
+static int test_unlink(const char *p) { return _unlink(p); }
+#else
+#include <unistd.h>
+static int make_temp_dir(const char *tag, char out[260]) {
+    snprintf(out, 260u, "/tmp/%s-XXXXXX", tag);
+    return mkdtemp(out) ? 0 : -1;
+}
+static int test_rmdir(const char *p) { return rmdir(p); }
+static int test_unlink(const char *p) { return unlink(p); }
+#endif
+
+/* --- Deterministic SDL & Engine Mocks --- */
+
+typedef struct {
+    st3_engine_state_t state;
+    char last_error[64];
+    int start_text_calls;
+    int stop_text_calls;
+
+    int play_calls, last_play_order;
+    int play_at_calls, last_play_at_order, last_play_at_row;
+    int play_pat_calls, last_play_pat, last_play_pat_row;
+    int stop_calls, pause_calls;
+    int goto_calls, last_goto_order, last_goto_row;
+
+    int load_mem_calls, load_file_calls;
+    int patch_pat_calls, last_patch_pat;
+    int patch_ord_calls, last_patch_ord_num;
+    int patch_glob_calls;
+    uint8_t last_glob_speed, last_glob_tempo, last_glob_vol;
+    char last_glob_name[29];
+    int patch_pcm_calls, patch_adlib_calls, last_patch_ins;
+    uint8_t last_adlib[12];
+
+    int mute_calls, last_mute_ch;
+    int solo_calls, last_solo_ch;
+    int clear_mutes_calls;
+
+    int audition_calls, audition_loop_calls, stop_audition_calls;
+    int last_aud_ch;
+    uint8_t last_aud_note, last_aud_ins, last_aud_vol;
+
+    int render_wav_calls;
+    char last_wav_path[260];
+
+    int set_sc_calls, last_sc;
+    int reinit_calls, last_reinit_rate, last_reinit_buf, last_reinit_sc;
+
+    int set_dev_calls, reopen_calls;
+    char dev_name[64];
+    char set_dev_arg[64];
+    bool set_dev_was_null;
+
+    int fail_patch_pat;
+} mock_t;
+
+static mock_t g_mock;
+static const char *MOCK_DEVICES[2] = {"Mock Speakers", "Mock Headphones"};
+
+static void mock_reset(void) {
+    memset(&g_mock, 0, sizeof(g_mock));
+    g_mock.state.initialized = true;
+    g_mock.state.module_loaded = true;
+    g_mock.state.mix_rate = 44100;
+    g_mock.state.mix_buffer_frames = 1024;
+    strcpy(g_mock.last_error, "ok");
+    strcpy(g_mock.dev_name, "default");
+}
+
+void SDLCALL SDL_StartTextInput(void) { g_mock.start_text_calls++; }
+void SDLCALL SDL_StopTextInput(void) { g_mock.stop_text_calls++; }
+
+const char *st3_engine_last_error(void) { return g_mock.last_error; }
+void st3_engine_get_state(st3_engine_state_t *out) { if (out) *out = g_mock.state; }
+int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
+    (void)data; (void)len;
+    g_mock.load_mem_calls++;
+    g_mock.state.module_loaded = true;
+    return 0;
+}
+int st3_engine_load_s3m_file(const char *path) {
+    (void)path;
+    g_mock.load_file_calls++;
+    g_mock.state.module_loaded = true;
+    return 0;
+}
+void st3_engine_play(int order) {
+    g_mock.play_calls++;
+    g_mock.last_play_order = order;
+    g_mock.state.playing = true;
+    g_mock.state.pattern_loop = false;
+    g_mock.state.order = order;
+}
+void st3_engine_play_at(int order, int row) {
+    g_mock.play_at_calls++;
+    g_mock.last_play_at_order = order;
+    g_mock.last_play_at_row = row;
+    g_mock.state.playing = true;
+    g_mock.state.pattern_loop = false;
+    g_mock.state.order = order;
+    g_mock.state.row = row;
+}
+void st3_engine_play_pattern(int pattern, int row) {
+    g_mock.play_pat_calls++;
+    g_mock.last_play_pat = pattern;
+    g_mock.last_play_pat_row = row;
+    g_mock.state.playing = true;
+    g_mock.state.pattern_loop = true;
+    g_mock.state.pattern = pattern;
+    g_mock.state.row = row;
+}
+void st3_engine_stop(void) {
+    g_mock.stop_calls++;
+    g_mock.state.playing = false;
+    g_mock.state.pattern_loop = false;
+    g_mock.state.auditioning = false;
+}
+void st3_engine_toggle_pause(void) {
+    g_mock.pause_calls++;
+    if (g_mock.state.auditioning) g_mock.state.auditioning = false;
+}
+void st3_engine_goto(int order, int row) {
+    g_mock.goto_calls++;
+    g_mock.last_goto_order = order;
+    g_mock.last_goto_row = row;
+    g_mock.state.order = order;
+    g_mock.state.row = row;
+}
+void st3_engine_toggle_mute(int ch) { g_mock.mute_calls++; g_mock.last_mute_ch = ch; }
+void st3_engine_solo_channel(int ch) { g_mock.solo_calls++; g_mock.last_solo_ch = ch; }
+void st3_engine_clear_mutes(void) { g_mock.clear_mutes_calls++; }
+void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+    g_mock.audition_calls++;
+    g_mock.last_aud_ch = ch;
+    g_mock.last_aud_note = note;
+    g_mock.last_aud_ins = ins;
+    g_mock.last_aud_vol = vol;
+    g_mock.state.auditioning = true;
+}
+void st3_engine_audition_loop(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+    g_mock.audition_loop_calls++;
+    g_mock.last_aud_ch = ch;
+    g_mock.last_aud_note = note;
+    g_mock.last_aud_ins = ins;
+    g_mock.last_aud_vol = vol;
+    g_mock.state.auditioning = true;
+}
+void st3_engine_stop_audition(void) {
+    g_mock.stop_audition_calls++;
+    g_mock.state.auditioning = false;
+}
+int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
+    (void)rate; (void)max_seconds;
+    g_mock.render_wav_calls++;
+    if (out_path) {
+        size_t n = strlen(out_path);
+        if (n >= sizeof(g_mock.last_wav_path)) n = sizeof(g_mock.last_wav_path) - 1u;
+        memcpy(g_mock.last_wav_path, out_path, n);
+        g_mock.last_wav_path[n] = '\0';
+    }
+    strcpy(g_mock.last_error, "ok");
+    return 0;
+}
+int st3_engine_reinit(int mix_rate, int mix_buffer_frames, int soundcard) {
+    g_mock.reinit_calls++;
+    g_mock.last_reinit_rate = mix_rate;
+    g_mock.last_reinit_buf = mix_buffer_frames;
+    g_mock.last_reinit_sc = soundcard;
+    g_mock.state.mix_rate = mix_rate;
+    g_mock.state.mix_buffer_frames = mix_buffer_frames;
+    g_mock.state.soundcard_pref = soundcard;
+    return 0;
+}
+void st3_engine_set_soundcard(int soundcard) {
+    g_mock.set_sc_calls++;
+    g_mock.last_sc = soundcard;
+    g_mock.state.soundcard_pref = soundcard;
+}
+int st3_engine_patch_pattern(int pat, const uint8_t *packed, size_t packed_len) {
+    (void)packed; (void)packed_len;
+    if (g_mock.fail_patch_pat) return -1;
+    g_mock.patch_pat_calls++;
+    g_mock.last_patch_pat = pat;
+    return 0;
+}
+int st3_engine_patch_orders(const uint8_t *orders, uint16_t ord_num) {
+    (void)orders;
+    g_mock.patch_ord_calls++;
+    g_mock.last_patch_ord_num = (int)ord_num;
+    return 0;
+}
+int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t global_vol, const char *name) {
+    g_mock.patch_glob_calls++;
+    g_mock.last_glob_speed = init_speed;
+    g_mock.last_glob_tempo = init_tempo;
+    g_mock.last_glob_vol = global_vol;
+    memset(g_mock.last_glob_name, 0, sizeof(g_mock.last_glob_name));
+    if (name) {
+        size_t n = strlen(name);
+        if (n > 28u) n = 28u;
+        memcpy(g_mock.last_glob_name, name, n);
+    }
+    return 0;
+}
+int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
+                                    uint32_t lbeg, uint32_t lend, uint8_t flags, const char *name) {
+    (void)vol; (void)c2spd; (void)lbeg; (void)lend; (void)flags; (void)name;
+    g_mock.patch_pcm_calls++;
+    g_mock.last_patch_ins = ins1;
+    return 0;
+}
+int st3_engine_patch_instrument_adlib(int ins1, uint8_t vol, uint32_t c2spd,
+                                      const uint8_t d00_d0b[12], const char *name) {
+    (void)vol; (void)c2spd; (void)name;
+    g_mock.patch_adlib_calls++;
+    g_mock.last_patch_ins = ins1;
+    if (d00_d0b) memcpy(g_mock.last_adlib, d00_d0b, 12);
+    return 0;
+}
+
+const char *st3_audio_device_name(void) { return g_mock.dev_name; }
+const char *st3_audio_device_name_at(int i) {
+    if (i < 0 || i >= 2) return NULL;
+    return MOCK_DEVICES[i];
+}
+void st3_audio_set_device(const char *name) {
+    g_mock.set_dev_calls++;
+    if (!name || !name[0]) {
+        g_mock.set_dev_was_null = true;
+        g_mock.set_dev_arg[0] = '\0';
+        strcpy(g_mock.dev_name, "default");
+    } else {
+        g_mock.set_dev_was_null = false;
+        snprintf(g_mock.set_dev_arg, sizeof(g_mock.set_dev_arg), "%s", name);
+        snprintf(g_mock.dev_name, sizeof(g_mock.dev_name), "%s", name);
+    }
+}
+void st3_audio_reopen(void) { g_mock.reopen_calls++; }
+
+/* --- Test Helpers --- */
+
+static int check(int cond, const char *msg) {
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    st3_doc_t doc;
+    ui_t ui;
+    char path_buf[1024];
+    const char *path_ptr;
+    bool running;
+} harness_t;
+
+static void harness_init(harness_t *h) {
+    mock_reset();
+    memset(h, 0, sizeof(*h));
+    st3_doc_new_empty(&h->doc);
+    ui_init(&h->ui);
+    strcpy(h->path_buf, "untitled.s3m");
+    h->path_ptr = h->path_buf;
+    h->running = true;
+}
+
+static void harness_free(harness_t *h) {
+    st3_doc_free(&h->doc);
+}
+
+static void send_key(harness_t *h, SDL_Keycode sym, SDL_Keymod mod) {
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_KEYDOWN;
+    e.key.keysym.sym = sym;
+    e.key.keysym.mod = mod;
+    ui_handle_event(&e, &h->doc, &h->ui, h->path_buf, sizeof(h->path_buf), &h->path_ptr, &h->running);
+    ui_end_frame_events(&h->ui);
+}
+
+static void send_key_no_end(harness_t *h, SDL_Keycode sym, SDL_Keymod mod) {
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_KEYDOWN;
+    e.key.keysym.sym = sym;
+    e.key.keysym.mod = mod;
+    ui_handle_event(&e, &h->doc, &h->ui, h->path_buf, sizeof(h->path_buf), &h->path_ptr, &h->running);
+}
+
+static void send_text(harness_t *h, const char *text) {
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_TEXTINPUT;
+    snprintf(e.text.text, sizeof(e.text.text), "%s", text);
+    ui_handle_event(&e, &h->doc, &h->ui, h->path_buf, sizeof(h->path_buf), &h->path_ptr, &h->running);
+}
+
+static int write_minimal_wav(const char *path) {
+    uint8_t wav[44 + 8];
+    memset(wav, 0, sizeof(wav));
+    memcpy(wav, "RIFF", 4);
+    wav[4] = 44;
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    wav[16] = 16; /* fmt len */
+    wav[20] = 1;  /* PCM */
+    wav[22] = 1;  /* mono */
+    wav[24] = 0xAB; wav[25] = 0x20; /* 8363 Hz */
+    wav[28] = 0xAB; wav[29] = 0x20; /* byte rate */
+    wav[32] = 1;  /* block align */
+    wav[34] = 8;  /* 8-bit */
+    memcpy(wav + 36, "data", 4);
+    wav[40] = 8;
+    for (int i = 0; i < 8; i++) wav[44 + i] = (uint8_t)(0x80 + i * 10);
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t w = fwrite(wav, 1, sizeof(wav), f);
+    return (fclose(f) == 0 && w == sizeof(wav)) ? 0 : -1;
+}
+
+/* --- Test Suites --- */
+
+static int test_global_playback_and_nav(void) {
+    harness_t h;
+    harness_init(&h);
+    int rc = 0;
+
+    send_key(&h, SDLK_F2, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_PATTERN, "F2 page")) rc = 1;
+    send_key(&h, SDLK_F3, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_INSTRUMENTS, "F3 page")) rc = 1;
+    send_key(&h, SDLK_F4, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_LIBRARY, "F4 page")) rc = 1;
+    send_key(&h, SDLK_F5, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_INFO && g_mock.play_calls == 1 && g_mock.last_play_order == 0, "F5 info + play")) rc = 1;
+    send_key(&h, SDLK_F9, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_STATUS, "F9 status")) rc = 1;
+    send_key(&h, SDLK_F9, KMOD_SHIFT);
+    if (check(h.ui.page == UI_PAGE_SETUP, "Shift+F9 setup")) rc = 1;
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_HELP, "F10 help")) rc = 1;
+    send_key(&h, SDLK_F1, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_ORDERS, "F1 orders")) rc = 1;
+
+    send_key(&h, SDLK_F8, KMOD_NONE);
+    if (check(g_mock.stop_calls == 1 && !g_mock.state.playing, "F8 stop")) rc = 1;
+
+    h.ui.cur_pat = 0;
+    send_key(&h, SDLK_F6, KMOD_NONE);
+    if (check(g_mock.play_pat_calls == 1 && g_mock.last_play_pat == 0 && g_mock.state.pattern_loop, "F6 play_pattern")) rc = 1;
+
+    h.ui.cur_row = 7;
+    send_key(&h, SDLK_F7, KMOD_SHIFT);
+    if (check(h.ui.mark_set && h.ui.mark_row == 7, "Shift+F7 set mark")) rc = 1;
+    h.ui.cur_row = 2;
+    send_key(&h, SDLK_F7, KMOD_NONE);
+    if (check(g_mock.play_pat_calls == 2 && g_mock.last_play_pat_row == 7, "F7 keeps pattern_loop at mark")) rc = 1;
+
+    send_key(&h, SDLK_F6, KMOD_SHIFT);
+    if (check(g_mock.play_calls == 2 && !g_mock.state.pattern_loop, "Shift+F6 play from order")) rc = 1;
+
+    h.ui.cur_row = 7;
+    send_key(&h, SDLK_F7, KMOD_SHIFT);
+    if (check(!h.ui.mark_set, "Shift+F7 clears mark")) rc = 1;
+    h.ui.cur_row = 4;
+    send_key(&h, SDLK_F7, KMOD_NONE);
+    if (check(g_mock.play_at_calls == 1 && g_mock.last_play_at_row == 4, "F7 play_at cursor")) rc = 1;
+
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    if (check(g_mock.pause_calls == 1, "Space toggle_pause")) rc = 1;
+
+    h.ui.page = UI_PAGE_INFO;
+    g_mock.state.order = 2;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE);
+    if (check(g_mock.goto_calls == 1 && g_mock.last_goto_order == 3, "Info Right seeks +1")) rc = 1;
+    send_key(&h, SDLK_LEFT, KMOD_NONE);
+    if (check(g_mock.goto_calls == 2 && g_mock.last_goto_order == 2, "Info Left seeks -1")) rc = 1;
+    send_key(&h, SDLK_HOME, KMOD_NONE);
+    if (check(g_mock.goto_calls == 3 && g_mock.last_goto_order == 0, "Info Home seeks 0")) rc = 1;
+
+    send_key(&h, SDLK_q, KMOD_CTRL);
+    if (check(!h.running, "Ctrl+Q quits")) rc = 1;
+
+    h.running = true;
+    SDL_Event qe;
+    memset(&qe, 0, sizeof(qe));
+    qe.type = SDL_QUIT;
+    ui_handle_event(&qe, &h.doc, &h.ui, h.path_buf, sizeof(h.path_buf), &h.path_ptr, &h.running);
+    if (check(!h.running, "SDL_QUIT quits")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
+static int test_pattern_editing_and_guards(void) {
+    harness_t h;
+    harness_init(&h);
+    st3_doc_init_adlib(&h.doc, 1, "Lead");
+    int rc = 0;
+
+    send_key(&h, SDLK_F2, KMOD_NONE);
+    h.ui.cur_ins = 1;
+    h.ui.cur_row = 0;
+    h.ui.cur_ch = 0;
+    h.ui.cur_field = 0;
+
+    /* Note entry auto-fills ins, advances row, live-patches (no reload), and auditions */
+    send_key(&h, SDLK_z, KMOD_NONE);
+    st3_cell_t *c0 = st3_doc_cell(&h.doc, 0, 0, 0);
+    if (check(c0->note == 0x40 && c0->ins == 1 && h.ui.cur_row == 1, "z enters C-4 + auto-ins + step")) rc = 1;
+    if (check(g_mock.patch_pat_calls == 1 && g_mock.load_mem_calls == 0, "note entry uses patch_pattern")) rc = 1;
+    if (check(g_mock.audition_calls == 1 && g_mock.last_aud_note == 0x40 && g_mock.last_aud_ins == 1, "note entry auditions")) rc = 1;
+
+    /* Fallback to reload when patch_pattern fails */
+    g_mock.fail_patch_pat = 1;
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    g_mock.fail_patch_pat = 0;
+    if (check(st3_doc_cell(&h.doc, 0, 1, 0)->note == ST3DOC_NOTE_CUT && g_mock.load_mem_calls == 1,
+              "note cut + reload fallback")) rc = 1;
+
+    /* Effect cmd A-Z on field 3 jumps to field 4 + patch_pattern */
+    int prev_patch = g_mock.patch_pat_calls;
+    h.ui.cur_row = 0;
+    h.ui.cur_field = 3;
+    send_key(&h, SDLK_a, KMOD_NONE);
+    if (check(c0->cmd == 1 && h.ui.cur_field == 4 && g_mock.patch_pat_calls == prev_patch + 1,
+              "A cmd jumps to field 4")) rc = 1;
+
+    /* Volume clamp via hex edit on field 2 */
+    h.ui.cur_field = 2;
+    send_key(&h, SDLK_7, KMOD_NONE);
+    send_key(&h, SDLK_f, KMOD_NONE);
+    if (check(c0->vol == 64, "vol hex clamped to 64")) rc = 1;
+
+    /* Ins field syncs cur_ins */
+    st3_doc_init_adlib(&h.doc, 2, "Bass");
+    h.ui.cur_field = 1;
+    h.ui.hex_high = true;
+    send_key(&h, SDLK_0, KMOD_NONE);
+    send_key(&h, SDLK_2, KMOD_NONE);
+    if (check(c0->ins == 2 && h.ui.cur_ins == 2, "ins field syncs cur_ins")) rc = 1;
+
+    /* Delete clears active field */
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    if (check(c0->ins == 0, "Delete clears ins field")) rc = 1;
+
+    /* Alt guards: mute/solo/clear must NOT enter qwerty note */
+    h.ui.cur_field = 0;
+    h.ui.cur_row = 5;
+    h.ui.cur_ch = 2;
+    send_key(&h, SDLK_m, KMOD_ALT);
+    send_key(&h, SDLK_F9, KMOD_ALT);
+    send_key(&h, SDLK_s, KMOD_ALT);
+    send_key(&h, SDLK_F10, KMOD_ALT);
+    send_key(&h, SDLK_0, KMOD_ALT);
+    if (check(g_mock.mute_calls == 2 && g_mock.solo_calls == 2 && g_mock.clear_mutes_calls == 1 &&
+              st3_doc_cell(&h.doc, 0, 5, 2)->note == ST3DOC_NOTE_NONE && h.ui.cur_row == 5,
+              "Alt mute/solo/clear guards")) rc = 1;
+
+    /* Block ops use live patch_pattern */
+    int loads_before = g_mock.load_mem_calls;
+    h.ui.cur_row = 0; h.ui.cur_ch = 0;
+    send_key(&h, SDLK_b, KMOD_ALT);
+    send_key(&h, SDLK_e, KMOD_ALT);
+    send_key(&h, SDLK_c, KMOD_ALT);
+    send_key(&h, SDLK_u, KMOD_ALT);
+    h.ui.cur_row = 8;
+    send_key(&h, SDLK_o, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+B/E/C/O copies note")) rc = 1;
+    send_key(&h, SDLK_q, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x41, "Alt+Q transposes +1")) rc = 1;
+    send_key(&h, SDLK_a, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+A transposes -1")) rc = 1;
+    send_key(&h, SDLK_z, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == ST3DOC_NOTE_NONE, "Alt+Z clears")) rc = 1;
+    send_key(&h, SDLK_p, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+P mix paste")) rc = 1;
+    send_key(&h, SDLK_b, KMOD_ALT);
+    send_key(&h, SDLK_u, KMOD_ALT);
+    if (check(!h.ui.blk_active && g_mock.load_mem_calls == loads_before, "block ops patched live")) rc = 1;
+
+    /* Undo/redo dispatch live patch_pattern without reload */
+    prev_patch = g_mock.patch_pat_calls;
+    send_key(&h, SDLK_z, KMOD_CTRL);
+    if (check(g_mock.patch_pat_calls > prev_patch && g_mock.load_mem_calls == loads_before, "Ctrl+Z live patch")) rc = 1;
+    send_key(&h, SDLK_y, KMOD_CTRL);
+    if (check(g_mock.load_mem_calls == loads_before, "Ctrl+Y live patch")) rc = 1;
+
+    /* Structural pattern ops trigger reload */
+    send_key(&h, SDLK_INSERT, KMOD_CTRL);
+    if (check(h.doc.pat_num == 2 && h.ui.cur_pat == 1 && g_mock.load_mem_calls == loads_before + 1, "Ctrl+Ins add pat")) rc = 1;
+    send_key(&h, SDLK_d, KMOD_ALT);
+    if (check(h.doc.pat_num == 3 && h.ui.cur_pat == 2 && g_mock.load_mem_calls == loads_before + 2, "Alt+D clone pat")) rc = 1;
+    send_key(&h, SDLK_LEFTBRACKET, KMOD_NONE);
+    if (check(h.ui.cur_pat == 1, "[ switches pat")) rc = 1;
+    send_key(&h, SDLK_RIGHT, KMOD_CTRL);
+    if (check(h.ui.cur_pat == 2, "Ctrl+Right switches pat")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_CTRL);
+    if (check(h.doc.pat_num == 2 && h.ui.cur_pat == 1 && g_mock.load_mem_calls == loads_before + 3, "Ctrl+Del delete pat")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
+static int test_orders_globals_and_prompt(void) {
+    harness_t h;
+    harness_init(&h);
+    int rc = 0;
+
+    send_key(&h, SDLK_F1, KMOD_NONE);
+    send_key(&h, SDLK_INSERT, KMOD_NONE);
+    if (check(h.doc.ord_num == 3 && g_mock.patch_ord_calls == 1 && g_mock.load_mem_calls == 0, "F1 Ins live patches order")) rc = 1;
+
+    h.ui.ord_row = 0;
+    h.ui.hex_high = true;
+    send_key(&h, SDLK_0, KMOD_NONE);
+    send_key(&h, SDLK_0, KMOD_NONE);
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    if (check(h.doc.ord_num == 2 && g_mock.patch_ord_calls >= 2, "F1 Del live patches order")) rc = 1;
+
+    send_key(&h, SDLK_s, KMOD_SHIFT);
+    if (check(h.doc.init_speed == 7 && g_mock.patch_glob_calls == 1 && g_mock.last_glob_speed == 7, "F1 Shift+S speed+")) rc = 1;
+    send_key(&h, SDLK_t, KMOD_NONE);
+    if (check(h.doc.init_tempo == 124 && g_mock.last_glob_tempo == 124, "F1 t tempo-")) rc = 1;
+    send_key(&h, SDLK_g, KMOD_NONE);
+    if (check(h.doc.global_vol == 63 && g_mock.last_glob_vol == 63, "F1 g gvol-")) rc = 1;
+
+    /* Ctrl+Z / Ctrl+Y on global edit live-patches globals */
+    int prev_g = g_mock.patch_glob_calls;
+    send_key(&h, SDLK_z, KMOD_CTRL);
+    if (check(h.doc.global_vol == 64 && g_mock.patch_glob_calls == prev_g + 1 && g_mock.load_mem_calls == 0,
+              "Ctrl+Z global live patch")) rc = 1;
+
+    /* Song name prompt respects input_skip_text on opening frame */
+    send_key_no_end(&h, SDLK_n, KMOD_CTRL | KMOD_SHIFT);
+    send_text(&h, "X"); /* ignored while input_skip_text == true */
+    ui_end_frame_events(&h.ui);
+    if (check(h.ui.input_active && g_mock.start_text_calls == 1 && strcmp(h.doc.name, "Untitled") == 0,
+              "prompt opened with input_skip_text")) rc = 1;
+    /* Replace prefilled name via Backspace, type new name, Enter */
+    for (int i = 0; i < 16; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, "MySongZ");
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(!h.ui.input_active && g_mock.stop_text_calls == 1 &&
+              strcmp(h.doc.name, "MySong") == 0 && strcmp(g_mock.last_glob_name, "MySong") == 0,
+              "song name prompt applied + patched")) rc = 1;
+
+    /* F1 Enter opens pattern editor at order's pattern */
+    h.doc.orders[0] = 0;
+    h.ui.ord_row = 0;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_PATTERN && h.ui.cur_pat == 0, "F1 Enter opens F2")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
+static int test_instruments_and_library(void) {
+    char root[260];
+    if (check(make_temp_dir("st3-ui-in-lib", root) == 0, "lib make_temp_dir")) return 1;
+    char wav_path[320];
+#ifdef _WIN32
+    snprintf(wav_path, sizeof(wav_path), "%s\\tone.wav", root);
+#else
+    snprintf(wav_path, sizeof(wav_path), "%s/tone.wav", root);
+#endif
+    int rc = 0;
+    if (check(write_minimal_wav(wav_path) == 0, "write_minimal_wav")) {
+        test_rmdir(root);
+        return 1;
+    }
+
+    harness_t h;
+    harness_init(&h);
+    send_key(&h, SDLK_F3, KMOD_NONE);
+
+    /* Ins adds instrument, Ctrl+A inits AdLib */
+    send_key(&h, SDLK_INSERT, KMOD_NONE);
+    if (check(h.doc.ins_num == 1 && g_mock.load_mem_calls == 1, "F3 Ins adds instrument")) rc = 1;
+    send_key(&h, SDLK_a, KMOD_CTRL);
+    if (check(st3_doc_instrument_type(&h.doc, 1) == 2 && g_mock.load_mem_calls == 2, "F3 Ctrl+A inits AdLib")) rc = 1;
+
+    /* Audition controls */
+    send_key(&h, SDLK_t, KMOD_NONE);
+    if (check(g_mock.audition_calls == 1 && g_mock.last_aud_ins == 1, "F3 T auditions")) rc = 1;
+    send_key(&h, SDLK_t, KMOD_SHIFT);
+    if (check(g_mock.audition_loop_calls == 1, "F3 Shift+T loop auditions")) rc = 1;
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    if (check(g_mock.stop_audition_calls == 1 && !g_mock.state.auditioning, "F3 . stops audition")) rc = 1;
+
+    /* Edit AdLib vol and D00 byte live (no reload) */
+    int loads_before = g_mock.load_mem_calls;
+    send_key(&h, SDLK_MINUS, KMOD_SHIFT); /* vol 64 -> 60 */
+    st3_ins_info_t info;
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.vol == 60 && g_mock.patch_adlib_calls == 1 && g_mock.load_mem_calls == loads_before,
+              "F3 Shift+- live patches AdLib vol")) rc = 1;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* field 1: c2spd */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* field 2: D00 */
+    h.ui.hex_high = true;
+    send_key(&h, SDLK_a, KMOD_NONE);
+    send_key(&h, SDLK_5, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.adlib[0] == 0xA5 && g_mock.last_adlib[0] == 0xA5 && g_mock.load_mem_calls == loads_before,
+              "F3 hex edits D00 live")) rc = 1;
+
+    /* F4 library load sample into slot 2 */
+    ui_browser_init(&h.ui.lib_browser, UI_BROWSE_SAMPLES, root);
+    h.ui.cur_ins = 2;
+    send_key(&h, SDLK_l, KMOD_CTRL);
+    if (check(h.ui.page == UI_PAGE_LIBRARY, "F3 Ctrl+L opens F4")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* skip ".." to tone.wav */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.doc.ins_num == 2 && st3_doc_instrument_type(&h.doc, 2) == 1 && g_mock.load_mem_calls == loads_before + 1,
+              "F4 Enter loads WAV into slot 2")) rc = 1;
+
+    /* Back to F3: Del clears slot 2, Ctrl+Del deletes down to 0 */
+    send_key(&h, SDLK_F3, KMOD_NONE);
+    h.ui.ins_row = 1;
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 2, &info);
+    if (check(h.doc.ins_num == 2 && info.type == 0 && h.ui.notice[0] != '\0', "F3 Del clears slot + notice")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_CTRL);
+    if (check(h.doc.ins_num == 1 && h.ui.ins_row == 0, "F3 Ctrl+Del deletes slot 2")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_CTRL);
+    if (check(h.doc.ins_num == 0 && h.ui.ins_row == 0 && h.ui.cur_ins == 1, "F3 Ctrl+Del deletes down to 0")) rc = 1;
+
+    harness_free(&h);
+    test_unlink(wav_path);
+    test_rmdir(root);
+    return rc;
+}
+
+static int test_menu_save_export_and_setup(void) {
+    char root[260];
+    if (check(make_temp_dir("st3-ui-in-cfg", root) == 0, "cfg make_temp_dir")) return 1;
+    char s3m_path[320], cfg_path[320], wav_out[320];
+#ifdef _WIN32
+    snprintf(s3m_path, sizeof(s3m_path), "%s\\song.s3m", root);
+    snprintf(cfg_path, sizeof(cfg_path), "%s\\cfg.ini", root);
+    snprintf(wav_out, sizeof(wav_out), "%s\\song.wav", root);
+#else
+    snprintf(s3m_path, sizeof(s3m_path), "%s/song.s3m", root);
+    snprintf(cfg_path, sizeof(cfg_path), "%s/cfg.ini", root);
+    snprintf(wav_out, sizeof(wav_out), "%s/song.wav", root);
+#endif
+
+    harness_t h;
+    harness_init(&h);
+    snprintf(h.doc.path, sizeof(h.doc.path), "%s", s3m_path);
+    snprintf(h.ui.cfg_path, sizeof(h.ui.cfg_path), "%s", cfg_path);
+    int rc = 0;
+
+    /* Ctrl+S saves without reloading when module is already loaded */
+    send_key(&h, SDLK_s, KMOD_CTRL);
+    if (check(!h.doc.dirty && g_mock.load_mem_calls == 0, "Ctrl+S saves without reload")) rc = 1;
+
+    /* Esc menu wrap mod 6 + E opens Export WAV dialog */
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(h.ui.menu_open && h.ui.menu_sel == 0, "Esc opens menu")) rc = 1;
+    send_key(&h, SDLK_UP, KMOD_NONE);
+    if (check(h.ui.menu_sel == 5, "menu Up wraps to 5")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    if (check(h.ui.menu_sel == 0, "menu Down wraps to 0")) rc = 1;
+    send_key(&h, SDLK_e, KMOD_NONE);
+    if (check(!h.ui.menu_open && h.ui.file_dialog.open && h.ui.file_dialog.mode == UI_BROWSE_EXPORT_WAV,
+              "menu E opens Export WAV dialog")) rc = 1;
+
+    /* N pre-fills <dir>/song.wav into prompt kind 5; Enter exports WAV and sets notice */
+    send_key(&h, SDLK_n, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 5 && strcmp(h.ui.input_buf, wav_out) == 0,
+              "Export WAV N prefills stem.wav")) rc = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(g_mock.render_wav_calls == 1 && strcmp(g_mock.last_wav_path, wav_out) == 0 &&
+              strncmp(h.ui.notice, "Exported WAV:", 13) == 0, "Export WAV Enter calls render_wav")) rc = 1;
+
+    /* Next key clears transient notice */
+    send_key(&h, SDLK_F9, KMOD_SHIFT);
+    if (check(h.ui.page == UI_PAGE_SETUP && h.ui.notice[0] == '\0', "Shift+F9 clears notice")) rc = 1;
+
+    /* Setup controls: soundcard, rate, buffer, palette, font, scale */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* soundcard 0 -> 1 */
+    if (check(h.ui.cfg.soundcard == 1 && g_mock.set_sc_calls == 1 && g_mock.last_sc == 1, "Setup soundcard")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* rate 44100 -> 48000 */
+    if (check(h.ui.cfg.mix_rate == 48000 && g_mock.reinit_calls == 1, "Setup mix_rate reinit")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_LEFT, KMOD_NONE); /* buffer 1024 -> 512 */
+    if (check(h.ui.cfg.mix_buffer_frames == 512 && g_mock.reinit_calls == 2, "Setup buffer reinit")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* palette 0 -> 1 */
+    if (check(h.ui.cfg.palette == 1, "Setup palette")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_RETURN, KMOD_NONE); /* font_bold toggle */
+    if (check(h.ui.cfg.font_bold, "Setup font_bold toggle")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* scale 1 -> 2 */
+    if (check(h.ui.cfg.window_scale == 2 && h.ui.window_scale_dirty, "Setup window_scale dirty")) rc = 1;
+
+    /* Audio device 1 / 0 */
+    send_key(&h, SDLK_1, KMOD_NONE);
+    if (check(strcmp(h.ui.cfg.audio_device, "Mock Speakers") == 0 && g_mock.reopen_calls == 1,
+              "Setup device 1")) rc = 1;
+    send_key(&h, SDLK_s, KMOD_NONE); /* save config */
+    st3_config_t reloaded;
+    if (check(st3_config_load(&reloaded, cfg_path) == 0 && reloaded.soundcard == 1 &&
+              reloaded.mix_rate == 48000 && reloaded.window_scale == 2 &&
+              strcmp(reloaded.audio_device, "Mock Speakers") == 0, "Setup S saves config")) rc = 1;
+    send_key(&h, SDLK_0, KMOD_NONE);
+    if (check(h.ui.cfg.audio_device[0] == '\0' && g_mock.set_dev_was_null, "Setup device 0 default")) rc = 1;
+    send_key(&h, SDLK_r, KMOD_NONE);
+    if (check(h.ui.cfg.soundcard == 0 && h.ui.cfg.mix_rate == 44100 && h.ui.cfg.window_scale == 1,
+              "Setup R restores defaults")) rc = 1;
+
+    /* Ctrl+N resets module and UI state */
+    h.ui.cur_row = 12;
+    send_key(&h, SDLK_n, KMOD_CTRL);
+    if (check(h.ui.cur_row == 0 && strcmp(h.path_ptr, "untitled.s3m") == 0, "Ctrl+N new song resets UI")) rc = 1;
+
+    harness_free(&h);
+    test_unlink(s3m_path);
+    test_unlink(cfg_path);
+    test_rmdir(root);
+    return rc;
+}
+
+int main(void) {
+    if (test_global_playback_and_nav() != 0) return 1;
+    if (test_pattern_editing_and_guards() != 0) return 1;
+    if (test_orders_globals_and_prompt() != 0) return 1;
+    if (test_instruments_and_library() != 0) return 1;
+    if (test_menu_save_export_and_setup() != 0) return 1;
+    printf("ok\n");
+    return 0;
+}
