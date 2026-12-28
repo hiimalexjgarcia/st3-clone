@@ -148,7 +148,7 @@ Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/brow
 ### Parity Roadmap (Phases 6–10)
 
 #### Phase 6 — Reference Baseline & Authentic 80×50 ST3 Visual Shell
-- [ ] Re-run `scripts/capture_st3_dosbox.sh` against local `reference/scrmt321/ST3.EXE` to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and verify the full screen manifest.
+- [x] Re-run `scripts/capture_st3_dosbox.sh` against local `reference/scrmt321/ST3.EXE` to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and verify the full 15-screen manifest (including `ctrl-l-load.png`, populated `ARMANI.S3M`, and `-x` InfoPage scopes).
 - [ ] Use REA MCP server + DOSBox-X dumps/captures as needed to extract exact ST3.21 default palette RGB values, CP437 bevel geometry, and undocumented UI details.
 - [ ] Upgrade `ui_grid` to an 80×50 VGA text grid with CP437 8×8 font, 3D beveled panels, authentic ST3.21 tan/olive default palette (retaining presets & thin/bold option), and the unified ST3 top header + shortcut strip.
 
@@ -186,8 +186,7 @@ Current scaffold uses an 80×25 5×7 SDL2 character grid with modular state/brow
 
 ## Immediate Next Implementation Steps
 
-1. Refresh DOSBox-X captures using local `reference/scrmt321/ST3.EXE` (`bash scripts/capture_st3_dosbox.sh`) to replace the 3 duplicate draft captures (`esc-menu`, `f5-shift-play`, `f8-stop`) and lock in a complete visual reference set.
-2. Use REA + DOSBox-X captures as needed to confirm exact ST3.21 palette RGB values, CP437 bevel geometry, and header layout, then implement **Phase 6** (80×50 VGA grid, CP437 8×8 font, beveled tan/olive default palette, unified top header).
-3. Implement **Phase 7a** (`F1` Order List, 32-channel mapping & default pan, full `Init`/`Current` Global Variables, and live engine sync).
-4. Progress through **Phases 7b–9** (`F2`/`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
-5. Push `main` and verify Linux/macOS/Windows GitHub Actions CI runs.
+1. Use REA + the verified DOSBox-X captures as needed to confirm exact ST3.21 palette RGB values, CP437 bevel geometry, and header layout, then implement **Phase 6** (80×50 VGA grid, CP437 8×8 font, beveled tan/olive default palette, unified top header).
+2. Implement **Phase 7a** (`F1` Order List, 32-channel mapping & default pan, full `Init`/`Current` Global Variables, and live engine sync).
+3. Progress through **Phases 7b–9** (`F2`/`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
+4. Verify Linux/macOS/Windows GitHub Actions CI runs for `main` (pushed at `bee8e4b`).

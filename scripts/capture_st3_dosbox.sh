@@ -96,9 +96,9 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   fi
   echo "ok: dosbox-x, Xvfb, import, python3, xsend.py, and $REF/$ST3_EXE found"
   if [ -n "$ARMANI_FILE" ]; then
-    echo "ok: optional module $REF/$ARMANI_FILE found"
+    echo "ok: optional module $REF/$ARMANI_FILE found (loaded via Ctrl+L)"
   else
-    echo "info: optional ARMANI.S3M not found; launching $ST3_EXE without module"
+    echo "info: optional ARMANI.S3M not found; launching $ST3_EXE -x without module"
   fi
   exit 0
 fi
@@ -114,10 +114,7 @@ Xvfb "$DISP" -screen 0 1024x768x24 >"$LOGDIR/xvfb.log" 2>&1 & XVFB=$!
 export DISPLAY="$DISP"
 sleep 1
 
-RUN_CMD="$ST3_EXE"
-if [ -n "$ARMANI_FILE" ]; then
-  RUN_CMD="$ST3_EXE $ARMANI_FILE"
-fi
+RUN_CMD="$ST3_EXE -x"
 
 dosbox-x -fastlaunch -nomenu -conf /dev/null \
   -c "mount c $REF" \
@@ -209,13 +206,18 @@ note() { log ""; log "$1"; }
 } > "$OUT/capture-log.md"
 
 note "Startup splash screen"; cap startup 2.0 4
-note "Dismiss startup splash screen"; send SPACE "" 1.2
+note "Dismiss startup splash screen"; send F1 "" 1.2
+
+if [ -n "$ARMANI_FILE" ]; then
+  note "Ctrl+L Retrieve Module"; send L CTRL 1.2; cap ctrl-l-load 1.2 2
+  note "Load $ARMANI_FILE"; send DOWN "" 0.6; send ENTER "" 1.8
+fi
 
 note "F1 Order List / Global Vars"; send F1; cap f1-orders 1.5 4
 note "F2 Pattern Editor"; send F2; cap f2-pattern 1.5 4
 note "F3 Instrument List"; send F3; cap f3-instruments 1.5 4
 note "F4 Instrument Library"; send F4; cap f4-library 1.5 4
-note "F5 Info Screen"; send F5; cap f5-info 1.5 4
+note "F5 Info Screen (stopped)"; send F5 "" 1.0; send F8 "" 0.8; cap f5-info 1.5 4
 note "F9 Status Screen"; send F9; cap f9-status 1.5 4
 
 # Ensure setup screen: go to status, then Shift+F9; if duplicate, try ESC+Shift+F9 once.
@@ -234,8 +236,9 @@ fi
 
 note "F10 Quick Help"; send F10; cap f10-help 1.5 4
 
-# Return to Pattern Editor before Esc so Esc opens Main Menu instead of exiting Quick Help.
+# Close Quick Help first, then switch to Pattern Editor before Esc so Main Menu opens over F2.
 note "Esc Main Menu"
+send ESCAPE "" 0.8
 send F2 "" 0.8
 send ESCAPE "" 1.0
 cap esc-menu 1.5 0
@@ -254,23 +257,23 @@ note "F1 Orders cursor moved"; send F1; send DOWN; send DOWN; cap f1-orders-curs
 
 note "F5 Info then Shift+F5 play song"
 send F5 "" 0.8
-send F5 SHIFT 1.5
-cap f5-shift-play 1.8 0
+send F5 SHIFT 2.8
+cap f5-shift-play 1.2 0
 h_play=$(hash_file "$OUT/f5-shift-play.png")
 if [ "$h_play" = "$h_status" ] || [ "$h_play" = "$(hash_file "$OUT/f1-orders-cursor.png")" ]; then
   log "WARN shift+f5 capture duplicate, retrying"
-  send F5 SHIFT 1.5
-  cap f5-shift-play 1.8 2
+  send F5 SHIFT 2.0
+  cap f5-shift-play 1.2 2
 fi
 
 note "F8 stop"
-send F8 "" 1.0
+send F8 "" 1.2
 cap f8-stop 1.5 0
 h_stop=$(hash_file "$OUT/f8-stop.png")
 if [ "$h_stop" = "$h_play" ]; then
   log "WARN f8-stop duplicate of play capture, retrying after delay"
   sleep 1.0
-  send F8 "" 1.0
+  send F8 "" 1.2
   cap f8-stop 1.5 2
 fi
 

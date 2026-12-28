@@ -45,13 +45,22 @@ Environment variables:
 
 ## Verified ST3 3.21 Screen Parity Notes
 
-Visual audit of local gitignored captures in `reference/screenshots/` (2026-12-27):
+Visual audit of local gitignored captures in `reference/screenshots/` (2026-12-28):
 
-- **Verified genuine ST3 3.21 screens**: `startup.png` (splash screen), `f1-orders.png` (Order List & Variables), `f2-pattern.png` (Pattern Editor), `f3-instruments.png` (Instrument List), `f4-library.png` (Instrument Library), `f5-info.png` (InfoPage), `f9-status.png` (memory/status screen), `f9-setup-shift.png` (`Shift+F9` Configuration), and `f10-help.png` (Quickhelp).
-- **Duplicate draft captures identified**: `esc-menu.png` duplicated `f9-setup-shift.png` (pressing `Esc` from `F10` Quickhelp returned to the previous `Shift+F9` screen instead of opening the Main Menu), and `f5-shift-play.png` / `f8-stop.png` duplicated `f1-orders-cursor.png`. Fixed in `scripts/capture_st3_dosbox.sh` by dismissing the startup splash with `SPACE`, switching to `F2` before `Esc`, and deduplicating `capture-manifest.tsv`.
+- **All 15 captures verified genuine and unique** (15 distinct MD5 hashes in `capture-manifest.tsv`, zero duplicate warnings in `capture-log.md`), regenerated from `reference/scrmt321/ST3.EXE -x` with `ARMANI.S3M` loaded via `Ctrl+L` (`Retrieve Module`):
+  - `startup.png`, `ctrl-l-load.png`, `f1-orders.png`, `f1-orders-cursor.png`, `f2-pattern.png`, `f2-pattern-cursor.png`, `f3-instruments.png`, `f4-library.png`, `f5-info.png`, `f5-shift-play.png`, `f8-stop.png`, `f9-status.png`, `f9-setup-shift.png`, `f10-help.png`, and `esc-menu.png`.
+  - Previously duplicate captures (`esc-menu.png`, `f5-shift-play.png`, `f8-stop.png`) are replaced; `ARMANI.S3M` (`Armani Showers`) is now loaded cleanly so `F1`/`F2`/`F3`/`F5` show populated song data starting at `Row 00`.
+- **Script fix notes**:
+  - `ST3.EXE` looks up bare filename arguments in its song directory (`C:\S\`) instead of the current directory, so `scripts/capture_st3_dosbox.sh` now launches `ST3.EXE -x` (enabling InfoPage scopes), dismisses the splash with `F1` (avoiding stray `Row 01` advancement), and loads `ARMANI.S3M` via `Ctrl+L` -> `DOWN` -> `ENTER`.
+  - After `F10` Quick Help, `scripts/capture_st3_dosbox.sh` sends `ESCAPE` before `F2` + `ESCAPE` so `esc-menu.png` opens cleanly over `Pattern Editor (F2)`.
 - **Key ST3 3.21 parity observations**:
-  - Header shows Song/Instrument/Order/Pattern/Row/Channel/Tempo/Speed/Baseoctave and shortcut summary (`ESC`, `F1..F4`, `F10`, `CTRL-L`, `CTRL-Q`, `F5/F8`).
-  - `F2` displays 5 channels (`01: L1`..`05: L3`) with beat-row shading every 4 rows; `st3-clone` uses a 4-channel 80×25 text-grid layout with full 13-character cells.
-  - `F3` shows a 32-row instrument list with type/vol/c2spd/flags and right-side details; `F4` opens the file/sample browser for the active instrument slot.
-  - `Shift+F9` exposes soundcard selection, mono/stereo mixing rates, screen color palette editor, directories, and editing chords.
-  - `F10` Quickhelp documents `Alt+F1..F8` channel toggles, `Alt+F9` mute current channel, and `Alt+F10` toggle all channels.
+  - Header shows `Song`/`Instrument`/`Order`/`Pattern`/`Row`/`Channel`/`File`/`Chord`/`C.Tempo`/`C.Speed`/`Baseoctave`, `FreeMem`/`FreeEMS`, and 3-line shortcut strip (`ESC`, `F1..F4`, `F10`, `CTRL-L`, `CTRL-Q`, `F5/F8`).
+  - `Retrieve Module (Ctrl+L)`: filter bar (`*.STM,*.S3M,*.MOD`), `Directory: C:\`, `Diskfree`, green S3M highlighting, drive list (`..:`, `A:`, `B:`, `C:`, `Z:`), `[x] Autodetect`, and supported module format list (`Scrm Trcker 3 S3M`, `Scrm Trcker 2 STM`, `Standard (pt) MOD`, `5..10 channel MOD`, `Sound Tracker MOD`, `Oktalyzer MOD`, `Fasttracker MOD`, `Import format TMP`).
+  - `Main Menu (Esc)`: titled `Scream Tracker V3.2`, cleanly overlaid over `Pattern Editor (F2)` with items `File...`, `Play...`, `Miscellaneous...`, `Status` (`F9`), `Settings` (`SF9`), `View Order/Variables` (`F1`), `View Patterns` (`F2`), `View Instruments` (`F3`), `View Instrument library` (`F4`), and `Help` (`F10`).
+  - `F1 Order List and Variables` (`Armani Showers`): orders `00..10` populated (`000/010`), 32 channel mappings with default pan (`01 L1 5`, `02 R1 C`, `03 L2 A`, `04 R2 8`, `05 L3 A`, `06..32 (--)`), full `Init`/`Current` Global Variables (`Tempo 7D`, `Speed 08`, `GlobalVol 40`, `MasterVol 30`, `Vol0 Optimizations --`, `Force Amiga Limits --`, `Fast volumeslides --`, `MOD edit mode --`, `UltraClick-removal 8`, `Enable Stereo on`), and inline `Song` box.
+  - `F2 Pattern Editor`: 5 channels (`01: L1`..`05: L3`) × 32 visible rows starting at `Row 00`, beat-row shading every 4 rows, edit mask `^^^ ^^` under active channel; `ARMANI.S3M` shows `E-3 01 01 S85`, `G00`, `GAF`, `S8F`, `S8B`.
+  - `F3 Instrument List`: 32-row list showing 7 populated `SMP` slots (`vol`, `c2spd`, `TM`, `T`) and right-side sample subwindow (`Filename`, `Loop: on`, `Loop start: 000014`, `Loop end: 000492`, `Length: 000496`).
+  - `F4 Instrument Library`: opens the file/sample browser for the active instrument slot.
+  - `F5 InfoPage`: `-x` enables `ChannelScope` and `SOutputScope` (listed without brackets). `f5-shift-play.png` shows the live status strip (`Playing; loop:0 ord:000/010 pat:00 row:23 played:03%`) and updated pan column (`5/F/A/B/A`), while `f8-stop.png` clears the `Playing;` strip and resets pan (`3/C/3/C/3`).
+  - `Shift+F9 Configuration`: exposes soundcard selection, mono/stereo mixing rates, 13-color screen palette RGB editor, directories, and editing chords.
+  - `F10 Quickhelp`: documents `Alt+F1..F8` channel toggles, `Alt+F9` mute current channel, and `Alt+F10` toggle all channels.
