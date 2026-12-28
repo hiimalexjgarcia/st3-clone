@@ -1,22 +1,128 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DISP="${DISP:-:99}"
-OUT="${1:-/home/hiimalexjgarcia/.t3/projects/st3-clone/reference/screenshots}"
-REF="${REF:-/tmp/user/1000/opencode/st3ref}"
-LOGDIR="${LOGDIR:-/tmp/user/1000/opencode/dosbox-caps-logs}"
-mkdir -p "$OUT" "$LOGDIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+XSEND="$SCRIPT_DIR/xsend.py"
 
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [--help] [--check] [OUT_DIR]
+
+Capture Scream Tracker 3.21 reference screenshots via DOSBox-X + Xvfb.
+
+Environment variables:
+  REF / ST3_REF_DIR  Directory containing ST3.EXE (default: \$ROOT/reference/scrmt321)
+  DISP               X11 display for Xvfb (default: :99)
+  LOGDIR             Log directory (default: \${TMPDIR:-/tmp}/st3-dosbox-caps-logs-\$\$)
+EOF
+}
+
+CHECK_ONLY=0
+OUT=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --check)
+      CHECK_ONLY=1
+      shift
+      ;;
+    *)
+      if [ -z "$OUT" ]; then
+        OUT="$1"
+      else
+        echo "Unexpected argument: $1" >&2
+        usage >&2
+        exit 2
+      fi
+      shift
+      ;;
+  esac
+done
+
+DISP="${DISP:-:99}"
+OUT="${OUT:-$ROOT/reference/screenshots}"
+REF="${REF:-${ST3_REF_DIR:-$ROOT/reference/scrmt321}}"
+LOGDIR="${LOGDIR:-${TMPDIR:-/tmp}/st3-dosbox-caps-logs-$$}"
+
+find_ci_file() {
+  local dir="$1"
+  local want_lower="$2"
+  local f base base_lower
+  [ -d "$dir" ] || return 1
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    base_lower="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
+    if [ "$base_lower" = "$want_lower" ]; then
+      printf '%s\n' "$base"
+      return 0
+    fi
+  done
+  return 1
+}
+
+missing=0
+for tool in dosbox-x Xvfb import python3; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Missing required tool: $tool" >&2
+    missing=1
+  fi
+done
+if [ ! -f "$XSEND" ]; then
+  echo "Missing helper script: $XSEND" >&2
+  missing=1
+fi
+ST3_EXE=""
+if [ ! -d "$REF" ]; then
+  echo "Missing reference directory: $REF (set REF or ST3_REF_DIR)" >&2
+  missing=1
+elif ! ST3_EXE="$(find_ci_file "$REF" "st3.exe")"; then
+  echo "Missing ST3.EXE in reference directory: $REF" >&2
+  missing=1
+fi
+
+ARMANI_FILE=""
+if [ -d "$REF" ]; then
+  ARMANI_FILE="$(find_ci_file "$REF" "armani.s3m" || true)"
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  if [ "$missing" -ne 0 ]; then
+    exit 1
+  fi
+  echo "ok: dosbox-x, Xvfb, import, python3, xsend.py, and $REF/$ST3_EXE found"
+  if [ -n "$ARMANI_FILE" ]; then
+    echo "ok: optional module $REF/$ARMANI_FILE found"
+  else
+    echo "info: optional ARMANI.S3M not found; launching $ST3_EXE without module"
+  fi
+  exit 0
+fi
+
+if [ "$missing" -ne 0 ]; then
+  exit 1
+fi
+
+mkdir -p "$OUT" "$LOGDIR"
 rm -f "$OUT"/*.png "$OUT"/capture-log.md "$OUT"/capture-manifest.tsv
 
 Xvfb "$DISP" -screen 0 1024x768x24 >"$LOGDIR/xvfb.log" 2>&1 & XVFB=$!
 export DISPLAY="$DISP"
 sleep 1
 
+RUN_CMD="$ST3_EXE"
+if [ -n "$ARMANI_FILE" ]; then
+  RUN_CMD="$ST3_EXE $ARMANI_FILE"
+fi
+
 dosbox-x -fastlaunch -nomenu -conf /dev/null \
   -c "mount c $REF" \
   -c "c:" \
-  -c "st3.exe ARMANI.S3M" >"$LOGDIR/dosbox-x.log" 2>&1 & DBX=$!
+  -c "$RUN_CMD" >"$LOGDIR/dosbox-x.log" 2>&1 & DBX=$!
 
 (
   while kill -0 "$DBX" 2>/dev/null; do
@@ -42,6 +148,25 @@ sleep 8
 log() { printf '%s\n' "$1" | tee -a "$OUT/capture-log.md" >/dev/null; }
 hash_file() { md5sum "$1" | awk '{print $1}'; }
 declare -A SEEN_HASHES
+declare -A MANIFEST_HASH
+MANIFEST_ORDER=()
+
+record_manifest() {
+  local name="$1"
+  local h="$2"
+  if [ -z "${MANIFEST_HASH[$name]+x}" ]; then
+    MANIFEST_ORDER+=("$name")
+  fi
+  MANIFEST_HASH["$name"]="$h"
+}
+
+flush_manifest() {
+  : > "$OUT/capture-manifest.tsv"
+  local name
+  for name in "${MANIFEST_ORDER[@]}"; do
+    printf '%s.png\t%s\n' "$name" "${MANIFEST_HASH[$name]}" >> "$OUT/capture-manifest.tsv"
+  done
+}
 
 cap() {
   local name="$1"; local delay="${2:-1.2}"; local retries="${3:-4}"
@@ -58,7 +183,7 @@ cap() {
       continue
     fi
     SEEN_HASHES[$h]="$name"
-    printf '%s\t%s\n' "$name.png" "$h" >> "$OUT/capture-manifest.tsv"
+    record_manifest "$name" "$h"
     log "- $name.png  md5=$h"
     return 0
   done
@@ -66,7 +191,7 @@ cap() {
 
 send() {
   local key="$1"; local mods="${2:-}"; local after="${3:-0.8}"
-  python3 /tmp/user/1000/opencode/xsend.py "$DISP" "$key" ${mods:+$mods}
+  python3 "$XSEND" "$DISP" "$key" ${mods:+$mods}
   sleep "$after"
 }
 
@@ -76,14 +201,15 @@ note() { log ""; log "$1"; }
   echo "# ST3 3.21 DOSBox capture log"
   echo
   echo "Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "Reference: $REF/ST3.EXE ARMANI.S3M"
+  echo "Reference: $REF/$RUN_CMD"
   echo "Capture: Xvfb $DISP 1024x768x24, DOSBox-X -fastlaunch -nomenu -conf /dev/null"
   echo "Notes: automated draft captures; duplicate hashes retried and logged."
   echo
   echo "## Captures"
 } > "$OUT/capture-log.md"
 
-note "Startup/info after load"; cap startup 2.0 4
+note "Startup splash screen"; cap startup 2.0 4
+note "Dismiss startup splash screen"; send SPACE "" 1.2
 
 note "F1 Order List / Global Vars"; send F1; cap f1-orders 1.5 4
 note "F2 Pattern Editor"; send F2; cap f2-pattern 1.5 4
@@ -108,7 +234,9 @@ fi
 
 note "F10 Quick Help"; send F10; cap f10-help 1.5 4
 
+# Return to Pattern Editor before Esc so Esc opens Main Menu instead of exiting Quick Help.
 note "Esc Main Menu"
+send F2 "" 0.8
 send ESCAPE "" 1.0
 cap esc-menu 1.5 0
 h_menu=$(hash_file "$OUT/esc-menu.png")
@@ -145,6 +273,8 @@ if [ "$h_stop" = "$h_play" ]; then
   send F8 "" 1.0
   cap f8-stop 1.5 2
 fi
+
+flush_manifest
 
 # Clean exit to DOS prompt
 send F8 "" 0.3

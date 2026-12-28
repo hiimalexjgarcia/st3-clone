@@ -5,6 +5,8 @@ TMP="${TMPDIR:-/tmp}/st3-clone-fuzz-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+PYTHON="${PYTHON:-$(command -v python3 || command -v python)}"
+
 if [ "$#" -ge 1 ]; then
   EXE="$1"
 elif [ -x "$ROOT/build/fuzz_doc" ]; then
@@ -14,12 +16,15 @@ else
   ${CC:-gcc} ${CFLAGS:-} -I"$ROOT" -I"$ROOT/src" -I"$ROOT/third_party/st3play" -o "$EXE" "$ROOT/tests/fuzz_doc.c" "$ROOT/src/engine/st3_doc.c"
 fi
 
-# smoke known files/corpus
-for f in "$ROOT"/tests/corpus/*.s3m /tmp/user/1000/opencode/openmpt-073/test/test.s3m /tmp/user/1000/opencode/st3ref/ARMANI.S3M; do
+# smoke known corpus files plus optional external fixtures
+for f in "$ROOT"/tests/corpus/*.s3m; do
   [ -f "$f" ] && "$EXE" "$f"
 done
+for f in "${ST3_TEST_S3M:-}" "${ST3_TEST_ARMANI:-}"; do
+  [ -n "$f" ] && [ -f "$f" ] && "$EXE" "$f"
+done
 # random bytes + SCRM-stamped buffers to exercise decode/write_back past magic check
-python3 - <<'PY' "$EXE"
+"$PYTHON" - <<'PY' "$EXE"
 import os,struct,subprocess,sys,tempfile
 exe=sys.argv[1]
 for n in [0,1,2,16,64,256,1024,4096]:

@@ -5,6 +5,8 @@ TMP="${TMPDIR:-/tmp}/st3-clone-test-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+PYTHON="${PYTHON:-$(command -v python3 || command -v python)}"
+
 if [ "$#" -ge 1 ]; then
   BIN="$1"
 else
@@ -23,8 +25,8 @@ check_corpus_file() {
   "$BIN" "$src" --save-s3m "$rewritten" >/dev/null
   "$BIN" "$src" --render-wav "$wava" --wav-seconds "$wav_seconds" --wav-rate 44100 >/dev/null
   "$BIN" "$rewritten" --render-wav "$wavb" --wav-seconds "$wav_seconds" --wav-rate 44100 >/dev/null
-  python3 - "$wava" "$wavb" "$expect_audio" "$name" <<'PY'
-import sys, wave, hashlib, numpy as np
+  "$PYTHON" - "$wava" "$wavb" "$expect_audio" "$name" <<'PY'
+import array, hashlib, sys, wave
 a, b, expect_audio, name = sys.argv[1], sys.argv[2], sys.argv[3] == '1', sys.argv[4]
 def read_wav(p):
   with wave.open(p, 'rb') as w:
@@ -32,15 +34,21 @@ def read_wav(p):
     assert w.getsampwidth() == 2, w.getsampwidth()
     assert w.getframerate() == 44100, w.getframerate()
     frames = w.getnframes()
-    data = np.frombuffer(w.readframes(frames), dtype=np.int16)
-  return frames, data
-fa, da = read_wav(a)
-fb, db = read_wav(b)
+    raw = w.readframes(frames)
+  samples = array.array('h')
+  samples.frombytes(raw)
+  if sys.byteorder == 'big':
+    samples.byteswap()
+  return frames, raw, samples
+fa, ra, sa = read_wav(a)
+fb, rb, sb = read_wav(b)
 if expect_audio:
   assert fa > 0 and fb > 0, (fa, fb)
-  assert int(np.max(np.abs(da))) > 100, int(np.max(np.abs(da)))
-ha = hashlib.sha256(da.tobytes()).hexdigest()
-hb = hashlib.sha256(db.tobytes()).hexdigest()
+  assert len(sa) > 0, len(sa)
+  peak = max(abs(min(sa)), abs(max(sa)))
+  assert peak > 100, peak
+ha = hashlib.sha256(ra).hexdigest()
+hb = hashlib.sha256(rb).hexdigest()
 assert ha == hb, (name, ha, hb)
 print(f'ok-corpus-{name}')
 PY
@@ -50,38 +58,38 @@ check_corpus_file note 1 8
 check_corpus_file empty 0 2
 check_corpus_file adlib 0 2
 
-FIXTURE="${ST3_TEST_S3M:-/tmp/user/1000/opencode/openmpt-073/test/test.s3m}"
-ARMANI="${ST3_TEST_ARMANI:-/tmp/user/1000/opencode/st3ref/ARMANI.S3M}"
+FIXTURE="${ST3_TEST_S3M:-}"
+ARMANI="${ST3_TEST_ARMANI:-$ROOT/reference/scrmt321/ARMANI.S3M}"
 
-if [ -f "$FIXTURE" ]; then
+if [ -n "$FIXTURE" ] && [ -f "$FIXTURE" ]; then
   cp "$FIXTURE" "$TMP/test.s3m"
   "$BIN" "$TMP/test.s3m" --save-s3m "$TMP/test-rewrite.s3m" >/dev/null
   "$BIN" "$TMP/test.s3m" --render-wav "$TMP/a.wav" --wav-seconds 10 --wav-rate 44100 >/dev/null
   "$BIN" "$TMP/test-rewrite.s3m" --render-wav "$TMP/b.wav" --wav-seconds 10 --wav-rate 44100 >/dev/null
-  python3 - "$TMP/a.wav" "$TMP/b.wav" <<'PY'
-import sys,wave,hashlib,numpy as np
-a,b=sys.argv[1],sys.argv[2]
+  "$PYTHON" - "$TMP/a.wav" "$TMP/b.wav" <<'PY'
+import hashlib, sys, wave
+a, b = sys.argv[1], sys.argv[2]
 def h(p):
-  with wave.open(p,'rb') as w: d=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16)
-  return hashlib.sha256(d.tobytes()).hexdigest()
-ha,hb=h(a),h(b)
-assert ha==hb, (ha,hb)
+  with wave.open(p, 'rb') as w:
+    return hashlib.sha256(w.readframes(w.getnframes())).hexdigest()
+ha, hb = h(a), h(b)
+assert ha == hb, (ha, hb)
 print('ok-roundtrip')
 PY
 else
   echo "skip-roundtrip (set ST3_TEST_S3M)"
 fi
 
-if [ -f "$ARMANI" ]; then
+if [ -n "$ARMANI" ] && [ -f "$ARMANI" ]; then
   "$BIN" "$ARMANI" --render-wav "$TMP/arm1.wav" --wav-seconds 5 --wav-rate 44100 >/dev/null
   "$BIN" "$ARMANI" --render-wav "$TMP/arm2.wav" --wav-seconds 5 --wav-rate 44100 >/dev/null
-  python3 - "$TMP/arm1.wav" "$TMP/arm2.wav" <<'PY'
-import sys,wave,hashlib,numpy as np
-a,b=sys.argv[1],sys.argv[2]
+  "$PYTHON" - "$TMP/arm1.wav" "$TMP/arm2.wav" <<'PY'
+import hashlib, sys, wave
+a, b = sys.argv[1], sys.argv[2]
 def h(p):
-  with wave.open(p,'rb') as w: d=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16)
-  return hashlib.sha256(d.tobytes()).hexdigest()
-assert h(a)==h(b)
+  with wave.open(p, 'rb') as w:
+    return hashlib.sha256(w.readframes(w.getnframes())).hexdigest()
+assert h(a) == h(b)
 print('ok-armani')
 PY
 else
