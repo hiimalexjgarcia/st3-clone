@@ -37,16 +37,16 @@ Notes:
 
 - `F1` Orders/Globals, `F2` Pattern, `F3` Instruments, `F4` Instrument Library, `F5` Info, `F9` Status, `Shift+F9` Setup, `F10` Help
 - `F5`/`Shift+F5` Play song, `F6` Play current pattern (looped), `Shift+F6` Play from current order
-- `F7` Play from mark/cursor (keeps pattern loop when active), `Shift+F7` Set/clear mark, `Space` Pause, `F8` Stop, `Esc` Main menu (`N` New, `L` Load, `S` Save, `W` Save As, `Q` Quit)
+- `F7` Play from mark/cursor (keeps pattern loop when active), `Shift+F7` Set/clear mark, `Space` Pause / stop active audition, `F8` Stop, `Esc` Main menu (`N` New, `L` Load, `S` Save, `W` Save As, `E` Export WAV, `Q` Quit)
 - `Left/Right` Order seek (non-pattern/instrument/library/setup pages), `Home` Restart (non-pattern/instrument/library/setup pages)
-- `Ctrl+R` Load module dialog, `Ctrl+N` New/clear song, `Ctrl+Shift+N` Song name, `Ctrl+S` Save (without interrupting live playback), `Ctrl+W`/`Ctrl+Shift+S` Save As dialog, `Ctrl+Q` Quit
+- `Ctrl+R` Load module dialog, `Ctrl+N` New/clear song, `Ctrl+Shift+N` Song name, `Ctrl+S` Save (without interrupting live playback), `Ctrl+W`/`Ctrl+Shift+S` Save As dialog, `Ctrl+E` Export WAV dialog, `Ctrl+Q` Quit
 - `Ctrl+Z` Undo, `Ctrl+Y` or `Ctrl+Shift+Z` Redo, `Ctrl+P` Approx length (stderr)
-- File dialogs (`Ctrl+R`/`Ctrl+W`/`Esc`): `Up/Dn/PgUp/PgDn/Home/End` move, `Enter` open dir/select file, `Bksp` parent dir, `R` refresh, `N` filename prompt (Save As), `T` path text prompt, `Esc` cancel
+- File dialogs (`Ctrl+R`/`Ctrl+W`/`Ctrl+E`/`Esc`): `Up/Dn/PgUp/PgDn/Home/End` move, `Enter` open dir/select file, `Bksp` parent dir, `R` refresh, `N` filename prompt (Save As / Export WAV), `T` path text prompt, `Esc` cancel
 - Pattern (`F2`): qwerty note (auto-fills active `Ins` when `0` and auditions), `.` note cut, `A-Z` effect command, hex ins/vol/info, `[/]` or `Ctrl+Left/Right` switch pattern, `Ctrl+Ins`/`Alt+N` add pattern, `Alt+D` clone pattern, `Ctrl+Del` delete pattern, `Tab`/`Shift+Tab` channel, `F11/F12` octave, `+/-` edit step (note/order/global/instrument edits patch live in-memory)
 - Pattern blocks (`F2`): `Alt+B` begin, `Alt+E` end, `Alt+U` unmark, `Alt+C` copy, `Alt+O` overwrite paste, `Alt+P` mix paste, `Alt+Z` clear, `Alt+Q` transpose +1 semitone, `Alt+A` transpose -1 semitone
 - Pattern channels (`F2`): `Alt+M`/`Alt+F9` toggle mute, `Alt+S`/`Alt+F10` solo/unsolo channel, `Alt+0` clear all mutes
 - `F1`: `Enter` open pattern at order, `Ins/Del` order insert/delete, hex edit, `S/s` speed, `T/t` tempo, `G/g` global volume (`Shift` increments, lowercase decrements)
-- `F3`: `Enter` rename instrument, `Ins` add instrument, `Ctrl+A` init AdLib synth, `Ctrl+L` open `F4` library, `T` audition `C-4`, `Left/Right` select parameter (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd` or AdLib `D00..D0B`), `+/-` edit (`Shift` coarse), hex `0-9`/`a-f` edits `Dxx` byte
+- `F3`: `Enter` rename instrument, `Ins` add instrument, `Del` clear slot, `Ctrl+Del` delete slot (remaps pattern refs), `Ctrl+A` init AdLib synth, `Ctrl+L` open `F4` library, `T` audition `C-4`, `Shift+T` loop audition (starts at `LBeg`), `.`/`Space` stop audition, `Left/Right` select parameter (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd` or labeled AdLib `D00..D0B`; drums `3-7` note ST3.21 silence), `+/-` edit (`Shift` coarse), hex `0-9`/`a-f` edits `Dxx` byte
 - `F4`: `Up/Dn/PgUp/PgDn/Home/End` navigate, `Enter` open dir or load `.wav`/`.smp` sample into target slot, `Bksp` parent dir, `R` refresh, `Left/Right` select target slot
 - `F9`: `1-8` select audio device
 - `Shift+F9` Setup: `Up/Dn` select option (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`), `Left/Right`/`Enter` change, `0` default audio device, `1-8` select audio device, `S` save config, `R` restore defaults

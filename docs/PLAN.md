@@ -95,19 +95,19 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 |---|---|---|
 | Order List / Global Vars | F1 | Orders, `Enter` open pattern, `Ins/Del`, speed/tempo/global vol (`Shift` increments). |
 | Pattern Editor | F2 | 32 channels (4 visible, 13-char cells, active sub-field highlight, mute marker `*`), qwerty notes with auto-ins & audition, `.` cut, `A-Z` cmd, `[/]`/`Ctrl+Left/Right` switch, `Ctrl+Ins`/`Alt+N` add, `Alt+D` clone, `Ctrl+Del` delete, `Alt+B/E/U/C/O/P/Z/Q/A` block ops, `Alt+M/S/0` mute/solo. |
-| Instrument List | F3 | S3M list + interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and AdLib (`Vol`/`C2Spd`/`D00..D0B`) editor, `Ins` add, `Ctrl+A` init AdLib, `Ctrl+L` open F4 library, `T` audition `C-4`, `Enter` rename. |
+| Instrument List | F3 | S3M list + interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and labeled AdLib (`Vol`/`C2Spd`/`D00..D0B` + drum `3-7` ST3.21 note) editor, `Ins` add, `Del` clear, `Ctrl+Del` delete (remaps patterns), `Ctrl+A` init AdLib, `Ctrl+L` open F4 library, `T` audition, `Shift+T` loop audition, `.`/`Space` stop audition, `Enter` rename. |
 | Instrument Library | F4 | Navigable POSIX file browser (`.wav`/`.smp`) loading into target slot. |
 | Info / Play | F5 / Shift+F5 | Song info and song playback. |
 | Play controls | F6/F7/F8 | True pattern-only loop (`F6`), from order (`Shift+F6`), from mark or cursor (`F7`), stop (`F8`). |
 | Status / Setup | F9 / Shift+F9 | Live status and interactive Setup screen (`Soundcard`, `Mix Rate`, `Buffer`, `Palette`, `Font`, `Win Scale`, audio device `0/1-8`, save/reset persistent INI config). |
 | Quick Help | F10 | Self-authored key summary matching actual bindings. |
-| Main menu / dialogs | Esc | `N`/`L`/`S`/`W`/`Q` menu plus modal Load/Save As file browser (`N` filename, `T` text prompt). |
+| Main menu / dialogs | Esc | `N`/`L`/`S`/`W`/`E`/`Q` menu plus modal Load / Save As / Export WAV file browser (`Ctrl+R`/`Ctrl+W`/`Ctrl+E`, `N` filename, `T` text prompt). |
 
 ### 4. Validation
 
-- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s full-pattern + non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only (no NumPy required), plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
-- **Unit & fuzz tests**: `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `ui_unit` (`tests/test_ui.c`), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver), and `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`, corpus + random + SCRM-stamped buffers).
-- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including test executables; CI runs Linux (`doc_unit|ui_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` due to upstream `st3play/load.c` `mopen()` leak), macOS, and Windows (MSYS2 UCRT64).
+- **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s, `effects.s3m` 4 s non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only (no NumPy required), plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
+- **Unit & fuzz tests**: `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `ui_unit` (`tests/test_ui.c`), `ui_input_unit` (`tests/test_ui_input.c`, headless mocked engine/SDL event dispatch), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver including S3M effect parity checks for `Axx`/`Txx`/`Vxx`/`Bxx`/`Cxx`/`D0x`/`SBx`/`SCx`/`SDx`), and `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`, corpus + random + SCRM-stamped buffers).
+- **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including test executables; CI runs Linux (`doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` due to upstream `st3play/load.c` `mopen()` leak), macOS, and Windows (MSYS2 UCRT64).
 - **UI reference capture**: `scripts/capture_st3_dosbox.sh` (env-configurable `REF`/`ST3_REF_DIR`, `--check`) stores DOSBox-X screenshots of ST3 3.21 screens under gitignored `reference/screenshots/`; parity notes recorded in `reference/README.md`.
 
 ## Milestones
@@ -150,7 +150,7 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 - [x] F1-F5/F9/F10 pages present and modularized under `src/app/` (`ui_grid`, `ui_state`, `ui_browser`, `ui_render`, `ui_input`, `main`) with `ui_unit` coverage.
 - [x] Core ST3 tracker workflow implemented: true `F6` pattern-only loop, pattern add/clone/delete with order remap, F2 block editing (mark/copy/overwrite-paste/mix-paste/clear/transpose), channel mute/solo/clear, stopped PCM & AdLib note audition.
 - [x] Navigable POSIX file browser (`src/app/ui_browser.{h,c}`) wired into `F4` Instrument Library (`.wav`/`.smp` import) and modal `Esc`/`Ctrl+R`/`Ctrl+W` Load/Save As dialogs (`T` text fallback, `N` Save As filename).
-- [x] `F3` interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and AdLib (`Vol`/`C2Spd`/`D00..D0B`) parameter editor with `Ins` add, `Ctrl+A` AdLib init, `Ctrl+L` open F4 library, and `T` audition.
+- [x] `F3` interactive PCM (`Vol`/`C2Spd`/`Loop`/`LBeg`/`LEnd`) and labeled AdLib (`Vol`/`C2Spd`/`D00..D0B` + drum `3-7` note) editor with `Ins` add, `Del` clear, `Ctrl+Del` delete (pattern remap), `Ctrl+A` AdLib init, `Ctrl+L` open F4 library, `T` audition, `Shift+T` loop audition, and `.`/`Space` stop audition; GUI WAV export (`Esc -> E` / `Ctrl+E`).
 - [x] Setup screen (`Shift+F9`) split from status with soundcard selection (GUS/SB Pro/Auto), mix rate/buffer reinit, 4 palettes, thin/bold 5x7 font toggle, window scale (`1x-3x`), audio device selection (`0/1-8`), and persistent INI config (`src/app/ui_config.{h,c}`).
 
 ### Phase 5 — Quality and packaging
@@ -173,6 +173,5 @@ S3M bytes are the stable interchange format between editing and `st3play`.
 
 ## Immediate Next Implementation Steps
 
-1. Expand F3 sample/AdLib editing (sample loop audition, AdLib drum/percussion UI notes, clear/delete instrument, WAV export from GUI).
-2. Add unit/integration coverage for UI input dispatch and more S3M effect parity checks.
-3. Re-run `scripts/capture_st3_dosbox.sh` once `ST3.EXE` is available locally to replace the duplicate `esc-menu`, `f5-shift-play`, and `f8-stop` draft captures, and verify macOS/Windows CI runs on GitHub Actions.
+1. Push `main` and verify Linux/macOS/Windows CI runs on GitHub Actions.
+2. Re-run `scripts/capture_st3_dosbox.sh` once `ST3.EXE` is available locally to replace the duplicate `esc-menu`, `f5-shift-play`, and `f8-stop` draft captures.

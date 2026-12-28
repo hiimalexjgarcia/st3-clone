@@ -23,7 +23,7 @@ Useful commands:
 bash tests/smoke_render.sh                  # render/save smoke; uses ST3_TEST_S3M/ST3_TEST_ARMANI if set
 cmake -S . -B build-asan -DST3_SANITIZE=ON  # ASan+UBSan build
 cmake --build build-asan -j
-ctest --test-dir build-asan -R "doc_unit|ui_unit|fuzz_doc_smoke" --output-on-failure
+ctest --test-dir build-asan -R "doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke" --output-on-failure
 ./build/st3-clone [module.s3m]
 ./build/st3-clone module.s3m --render-wav out.wav --wav-seconds 30 --wav-rate 44100
 ./build/st3-clone module.s3m --save-s3m out.s3m
