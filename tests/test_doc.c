@@ -3,7 +3,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFFu); p[1] = (uint8_t)((v >> 8) & 0xFFu); }
@@ -14,7 +20,33 @@ static void wr32(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
 
-static int write_temp_file(const uint8_t *data, size_t len, char out_path[64]) {
+#ifdef _WIN32
+static int make_temp_path(char out_path[260]) {
+    char dir[MAX_PATH];
+    DWORD n = GetTempPathA((DWORD)sizeof(dir), dir);
+    if (n == 0 || n >= (DWORD)sizeof(dir)) return -1;
+    if (GetTempFileNameA(dir, "st3", 0, out_path) == 0) return -1;
+    return 0;
+}
+
+static int write_temp_file(const uint8_t *data, size_t len, char out_path[260]) {
+    if (make_temp_path(out_path) != 0) return -1;
+    FILE *f = fopen(out_path, "wb");
+    if (!f) { remove(out_path); return -1; }
+    if (fwrite(data, 1, len, f) != len) { fclose(f); remove(out_path); return -1; }
+    if (fclose(f) != 0) { remove(out_path); return -1; }
+    return 0;
+}
+#else
+static int make_temp_path(char out_path[260]) {
+    strcpy(out_path, "/tmp/st3-doc-out-XXXXXX");
+    int fd = mkstemp(out_path);
+    if (fd < 0) return -1;
+    close(fd);
+    return 0;
+}
+
+static int write_temp_file(const uint8_t *data, size_t len, char out_path[260]) {
     strcpy(out_path, "/tmp/st3-doc-test-XXXXXX");
     int fd = mkstemp(out_path);
     if (fd < 0) return -1;
@@ -24,6 +56,7 @@ static int write_temp_file(const uint8_t *data, size_t len, char out_path[64]) {
     if (fclose(f) != 0) { remove(out_path); return -1; }
     return 0;
 }
+#endif
 
 static int test_encode_decode_empty(void) {
     st3_doc_t doc;
@@ -147,7 +180,7 @@ static int test_cell_sentinels_roundtrip(void) {
 static int test_invalid_headers(void) {
     uint8_t bad[0x80];
     memset(bad, 0, sizeof(bad));
-    char path[64];
+    char path[260];
 
     /* Missing SCRM magic */
     if (write_temp_file(bad, sizeof(bad), path) != 0) return 1;
@@ -216,7 +249,7 @@ static int test_write_back_full_and_double(void) {
     /* pat0: 64 empty rows */
     wr16(raw + 0x160, 2 + 64);
 
-    char path[64], out_path[64];
+    char path[260], out_path[260];
     if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
     st3_doc_t doc;
     if (st3_doc_load_file(&doc, path) != 0) { remove(path); fprintf(stderr, "load full failed\n"); return 1; }
@@ -251,10 +284,7 @@ static int test_write_back_full_and_double(void) {
     }
 
     /* Second write-back via save_file */
-    strcpy(out_path, "/tmp/st3-doc-out-XXXXXX");
-    int fd = mkstemp(out_path);
-    if (fd < 0) { st3_doc_free(&doc); return 1; }
-    close(fd);
+    if (make_temp_path(out_path) != 0) { st3_doc_free(&doc); return 1; }
     if (st3_doc_save_file(&doc, out_path) != 0) {
         fprintf(stderr, "save_file failed\n");
         remove(out_path);
@@ -324,7 +354,7 @@ static int test_multiple_empty_patterns(void) {
     raw[0x60] = 0; raw[0x61] = 1; raw[0x62] = 2;
     /* All three pat_ptr values left at 0 (empty). */
 
-    char path[64];
+    char path[260];
     if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
     st3_doc_t doc;
     if (st3_doc_load_file(&doc, path) != 0) { remove(path); return 1; }
@@ -379,7 +409,7 @@ static int test_malformed_pcm_sample_safety(void) {
     wr16(raw + 0xC0 + 14, 0);
     wr32(raw + 0xC0 + 16, 128);
 
-    char path[64];
+    char path[260];
     if (write_temp_file(raw, sizeof(raw), path) != 0) return 1;
     st3_doc_t doc;
     if (st3_doc_load_file(&doc, path) != 0) { remove(path); return 1; }
@@ -522,7 +552,7 @@ static int test_instrument_sample_and_adlib(void) {
         wr16(wav + 44 + i * 4, (uint16_t)l);
         wr16(wav + 44 + i * 4 + 2, (uint16_t)r);
     }
-    char wav_path[64];
+    char wav_path[260];
     if (write_temp_file(wav, sizeof(wav), wav_path) != 0) { st3_doc_free(&doc); return 1; }
     if (st3_doc_load_sample_file(&doc, 1, wav_path) != 0) {
         fprintf(stderr, "load wav failed\n");
@@ -551,7 +581,7 @@ static int test_instrument_sample_and_adlib(void) {
 
     /* Raw signed 8-bit .smp with auto-add on slot 2 */
     uint8_t smp[4] = {0x00, 0x7F, 0x80, 0xFF};
-    char smp_path[64];
+    char smp_path[260];
     if (write_temp_file(smp, sizeof(smp), smp_path) != 0) { st3_doc_free(&doc); return 1; }
     if (st3_doc_load_sample_file(&doc, 2, smp_path) != 0) {
         fprintf(stderr, "load smp failed\n");

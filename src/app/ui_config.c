@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "app/ui_config.h"
 
@@ -7,7 +9,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#else
 #include <sys/stat.h>
+#endif
 
 static int ci_strcmp(const char *a, const char *b) {
     while (*a && *b) {
@@ -70,6 +77,12 @@ int st3_config_default_path(char *out, size_t cap) {
         strcpy(out, env);
         return 0;
     }
+#ifdef _WIN32
+    const char *appdata = getenv("APPDATA");
+    if (appdata && appdata[0]) {
+        return join_two(appdata, "\\st3-clone\\config.ini", out, cap);
+    }
+#endif
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) {
         return join_two(xdg, "/st3-clone/config.ini", out, cap);
@@ -151,13 +164,23 @@ static int ensure_parent_dirs(const char *path) {
     memcpy(tmp, path, len + 1u);
 
     for (size_t i = 1u; i < len; i++) {
-        if (tmp[i] == '/') {
+        if (tmp[i] == '/' || tmp[i] == '\\') {
+#ifdef _WIN32
+            if (i == 2u && isalpha((unsigned char)tmp[0]) && tmp[1] == ':') continue;
+            tmp[i] = '\0';
+            if (_mkdir(tmp) != 0 && errno != EEXIST) {
+                free(tmp);
+                return -1;
+            }
+            tmp[i] = path[i];
+#else
             tmp[i] = '\0';
             if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
                 free(tmp);
                 return -1;
             }
             tmp[i] = '/';
+#endif
         }
     }
     free(tmp);

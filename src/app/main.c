@@ -46,6 +46,9 @@ int main(int argc, char **argv) {
         if (!module_path) { fprintf(stderr, "--render-wav requires module path\n"); return 1; }
         extern bool renderToWavFlag;
         renderToWavFlag = true;
+#ifdef SDL_MAIN_HANDLED
+        SDL_SetMainReady();
+#endif
         if (SDL_Init(0) != 0) { fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError()); return 1; }
         if (st3_engine_init(wav_rate, 1024, 0) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); SDL_Quit(); return 1; }
         if (st3_engine_load_s3m_file(module_path) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
@@ -56,6 +59,9 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+#ifdef SDL_MAIN_HANDLED
+    SDL_SetMainReady();
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;

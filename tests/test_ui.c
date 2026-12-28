@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "app/ui_browser.h"
 #include "app/ui_config.h"
@@ -7,8 +9,40 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>
+#include <windows.h>
+static int make_temp_dir(const char *tag, char out[260]) {
+    static unsigned seq = 0;
+    char base[MAX_PATH];
+    DWORD n = GetTempPathA((DWORD)sizeof(base), base);
+    if (n == 0 || n >= (DWORD)sizeof(base)) return -1;
+    for (int i = 0; i < 64; i++) {
+        snprintf(out, 260u, "%s%s-%lu-%u", base, tag, (unsigned long)GetCurrentProcessId(), ++seq);
+        if (_mkdir(out) == 0) return 0;
+    }
+    return -1;
+}
+static int test_mkdir(const char *p) { return _mkdir(p); }
+static int test_rmdir(const char *p) { return _rmdir(p); }
+static int test_unlink(const char *p) { return _unlink(p); }
+static int test_setenv(const char *k, const char *v) { return _putenv_s(k, v); }
+static void test_unsetenv(const char *k) { _putenv_s(k, ""); }
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+static int make_temp_dir(const char *tag, char out[260]) {
+    snprintf(out, 260u, "/tmp/%s-XXXXXX", tag);
+    return mkdtemp(out) ? 0 : -1;
+}
+static int test_mkdir(const char *p) { return mkdir(p, 0700); }
+static int test_rmdir(const char *p) { return rmdir(p); }
+static int test_unlink(const char *p) { return unlink(p); }
+static int test_setenv(const char *k, const char *v) { return setenv(k, v, 1); }
+static void test_unsetenv(const char *k) { unsetenv(k); }
+#endif
 
 static int check(int cond, const char *msg) {
     if (!cond) {
@@ -247,20 +281,28 @@ static int test_block_ops(void) {
 }
 
 static int test_browser(void) {
-    char tmpl[] = "/tmp/st3-br-XXXXXX";
-    char *root = mkdtemp(tmpl);
-    if (check(root != NULL, "mkdtemp")) return 1;
+    char root[260];
+    if (check(make_temp_dir("st3-br", root) == 0, "make_temp_dir")) return 1;
 
-    char sub[256], f_z[256], f_a[256], f_w[256], f_s[256], f_t[256];
+    char sub[320], f_z[320], f_a[320], f_w[320], f_s[320], f_t[320];
+#ifdef _WIN32
+    snprintf(sub, sizeof(sub), "%s\\sub", root);
+    snprintf(f_z, sizeof(f_z), "%s\\zeta.s3m", root);
+    snprintf(f_a, sizeof(f_a), "%s\\Alpha.S3M", root);
+    snprintf(f_w, sizeof(f_w), "%s\\kick.wav", root);
+    snprintf(f_s, sizeof(f_s), "%s\\snare.SMP", root);
+    snprintf(f_t, sizeof(f_t), "%s\\ignore.txt", root);
+#else
     snprintf(sub, sizeof(sub), "%s/sub", root);
     snprintf(f_z, sizeof(f_z), "%s/zeta.s3m", root);
     snprintf(f_a, sizeof(f_a), "%s/Alpha.S3M", root);
     snprintf(f_w, sizeof(f_w), "%s/kick.wav", root);
     snprintf(f_s, sizeof(f_s), "%s/snare.SMP", root);
     snprintf(f_t, sizeof(f_t), "%s/ignore.txt", root);
+#endif
 
     int rc = 0;
-    if (mkdir(sub, 0700) != 0 || touch_file(f_z) != 0 || touch_file(f_a) != 0 ||
+    if (test_mkdir(sub) != 0 || touch_file(f_z) != 0 || touch_file(f_a) != 0 ||
         touch_file(f_w) != 0 || touch_file(f_s) != 0 || touch_file(f_t) != 0) {
         fprintf(stderr, "FAIL: setup temp browser files\n");
         rc = 1;
@@ -306,13 +348,13 @@ static int test_browser(void) {
     }
 
 cleanup:
-    unlink(f_z);
-    unlink(f_a);
-    unlink(f_w);
-    unlink(f_s);
-    unlink(f_t);
-    rmdir(sub);
-    rmdir(root);
+    test_unlink(f_z);
+    test_unlink(f_a);
+    test_unlink(f_w);
+    test_unlink(f_s);
+    test_unlink(f_t);
+    test_rmdir(sub);
+    test_rmdir(root);
     return rc;
 }
 
@@ -325,14 +367,19 @@ static int test_config(void) {
         return 1;
     }
 
-    char tmpl[] = "/tmp/st3-cfg-XXXXXX";
-    char *root = mkdtemp(tmpl);
-    if (check(root != NULL, "config mkdtemp")) return 1;
+    char root[260];
+    if (check(make_temp_dir("st3-cfg", root) == 0, "config make_temp_dir")) return 1;
 
-    char nested[256], cfg_path[320], d1[256];
+    char nested[320], cfg_path[384], d1[320];
+#ifdef _WIN32
+    snprintf(d1, sizeof(d1), "%s\\a", root);
+    snprintf(nested, sizeof(nested), "%s\\a\\b", root);
+    snprintf(cfg_path, sizeof(cfg_path), "%s\\config.ini", nested);
+#else
     snprintf(d1, sizeof(d1), "%s/a", root);
     snprintf(nested, sizeof(nested), "%s/a/b", root);
     snprintf(cfg_path, sizeof(cfg_path), "%s/config.ini", nested);
+#endif
 
     int rc = 0;
     cfg.soundcard = -1;
@@ -387,20 +434,20 @@ static int test_config(void) {
     }
 
     /* ST3_CONFIG_PATH override */
-    if (setenv("ST3_CONFIG_PATH", cfg_path, 1) == 0) {
+    if (test_setenv("ST3_CONFIG_PATH", cfg_path) == 0) {
         char pbuf[512];
         if (check(st3_config_default_path(pbuf, sizeof(pbuf)) == 0 && strcmp(pbuf, cfg_path) == 0,
                   "ST3_CONFIG_PATH override")) {
             rc = 1;
         }
-        unsetenv("ST3_CONFIG_PATH");
+        test_unsetenv("ST3_CONFIG_PATH");
     }
 
 cleanup:
-    unlink(cfg_path);
-    rmdir(nested);
-    rmdir(d1);
-    rmdir(root);
+    test_unlink(cfg_path);
+    test_rmdir(nested);
+    test_rmdir(d1);
+    test_rmdir(root);
     return rc;
 }
 

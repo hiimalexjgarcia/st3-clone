@@ -5,8 +5,51 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED sdl2)
+set(_sdl2_raw_inc "")
+set(ST3_SDL2_LINK "")
+set(ST3_SDL2_LIB_DIRS "")
+
+find_package(SDL2 CONFIG QUIET)
+if(SDL2_FOUND AND TARGET SDL2::SDL2)
+    get_target_property(_sdl2_target_inc SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
+    if(_sdl2_target_inc)
+        set(_sdl2_raw_inc ${_sdl2_target_inc})
+    elseif(DEFINED SDL2_INCLUDE_DIRS)
+        set(_sdl2_raw_inc ${SDL2_INCLUDE_DIRS})
+    endif()
+    set(ST3_SDL2_LINK SDL2::SDL2)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SDL2 REQUIRED sdl2)
+    set(_sdl2_raw_inc ${SDL2_INCLUDE_DIRS})
+    set(ST3_SDL2_LINK ${SDL2_LIBRARIES})
+    set(ST3_SDL2_LIB_DIRS ${SDL2_LIBRARY_DIRS})
+endif()
+
+set(ST3_SDL2_INCLUDES "")
+foreach(_inc IN LISTS _sdl2_raw_inc)
+    if(_inc MATCHES "^\\$<")
+        continue()
+    endif()
+    list(APPEND ST3_SDL2_INCLUDES "${_inc}")
+    get_filename_component(_base "${_inc}" NAME)
+    if(_base STREQUAL "SDL2")
+        get_filename_component(_parent "${_inc}" DIRECTORY)
+        list(APPEND ST3_SDL2_INCLUDES "${_parent}")
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES ST3_SDL2_INCLUDES)
+
+set(ST3_MATH_LIB "")
+if(UNIX)
+    set(ST3_MATH_LIB m)
+endif()
+
+if(MSVC)
+    set(ST3_WARN_FLAGS /W3 /D_CRT_SECURE_NO_WARNINGS)
+else()
+    set(ST3_WARN_FLAGS -Wall -Wextra -Wpedantic)
+endif()
 
 add_library(st3play STATIC
     third_party/st3play/dig.c
@@ -27,11 +70,17 @@ target_include_directories(st3play PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/st3play
 )
 
-target_compile_options(st3play PRIVATE
-    "$<$<C_COMPILER_ID:MSVC>:/FI${CMAKE_CURRENT_SOURCE_DIR}/src/engine/st3_mixer_hooks.h>"
-    "$<$<NOT:$<C_COMPILER_ID:MSVC>>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/st3_mixer_hooks.h\">"
-    -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
-)
+if(MSVC)
+    target_compile_options(st3play PRIVATE
+        "/FI${CMAKE_CURRENT_SOURCE_DIR}/src/engine/st3_mixer_hooks.h"
+        /W2 /D_CRT_SECURE_NO_WARNINGS
+    )
+else()
+    target_compile_options(st3play PRIVATE
+        "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/st3_mixer_hooks.h\""
+        -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+    )
+endif()
 
 add_library(st3_doc STATIC
     src/engine/st3_doc.c
@@ -41,7 +90,7 @@ target_include_directories(st3_doc PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_options(st3_doc PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(st3_doc PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(st3-clone
     src/app/main.c
@@ -58,20 +107,33 @@ add_executable(st3-clone
 target_include_directories(st3-clone PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/st3play
-    ${SDL2_INCLUDE_DIRS}
+    ${ST3_SDL2_INCLUDES}
+)
+target_compile_options(st3-clone PRIVATE ${ST3_WARN_FLAGS})
+if(WIN32)
+    target_compile_definitions(st3-clone PRIVATE SDL_MAIN_HANDLED)
+endif()
+if(ST3_SDL2_LIB_DIRS)
+    target_link_directories(st3-clone PRIVATE ${ST3_SDL2_LIB_DIRS})
+endif()
+target_link_libraries(st3-clone PRIVATE
+    st3play
+    st3_doc
+    ${ST3_SDL2_LINK}
+    ${ST3_MATH_LIB}
 )
 
 add_executable(test_doc tests/test_doc.c)
 target_link_libraries(test_doc PRIVATE st3_doc)
-target_compile_options(test_doc PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(test_doc PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_doc_roundtrip tests/test_doc_roundtrip.c)
 target_link_libraries(test_doc_roundtrip PRIVATE st3_doc)
-target_compile_options(test_doc_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(test_doc_roundtrip PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(fuzz_doc tests/fuzz_doc.c)
 target_link_libraries(fuzz_doc PRIVATE st3_doc)
-target_compile_options(fuzz_doc PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(fuzz_doc PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_ui
     tests/test_ui.c
@@ -81,10 +143,10 @@ add_executable(test_ui
 )
 target_include_directories(test_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${SDL2_INCLUDE_DIRS}
+    ${ST3_SDL2_INCLUDES}
 )
 target_link_libraries(test_ui PRIVATE st3_doc)
-target_compile_options(test_ui PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(test_ui PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_engine
     tests/test_engine.c
@@ -94,35 +156,30 @@ add_executable(test_engine
 target_include_directories(test_engine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/st3play
-    ${SDL2_INCLUDE_DIRS}
+    ${ST3_SDL2_INCLUDES}
 )
-target_link_directories(test_engine PRIVATE ${SDL2_LIBRARY_DIRS})
+if(WIN32)
+    target_compile_definitions(test_engine PRIVATE SDL_MAIN_HANDLED)
+endif()
+if(ST3_SDL2_LIB_DIRS)
+    target_link_directories(test_engine PRIVATE ${ST3_SDL2_LIB_DIRS})
+endif()
 target_link_libraries(test_engine PRIVATE
     st3play
     st3_doc
-    ${SDL2_LIBRARIES}
-    m
+    ${ST3_SDL2_LINK}
+    ${ST3_MATH_LIB}
 )
-target_compile_options(test_engine PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(test_engine PRIVATE ${ST3_WARN_FLAGS})
 
 option(ST3_SANITIZE "Enable ASan+UBSan" OFF)
 
-target_compile_options(st3-clone PRIVATE -Wall -Wextra -Wpedantic)
-if(ST3_SANITIZE)
-  foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_ui test_engine)
-    target_compile_options(${_tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(${_tgt} PRIVATE -fsanitize=address,undefined)
-  endforeach()
+if(ST3_SANITIZE AND NOT MSVC)
+    foreach(_tgt st3play st3_doc st3-clone test_doc test_doc_roundtrip fuzz_doc test_ui test_engine)
+        target_compile_options(${_tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${_tgt} PRIVATE -fsanitize=address,undefined)
+    endforeach()
 endif()
-
-target_link_directories(st3-clone PRIVATE ${SDL2_LIBRARY_DIRS})
-
-target_link_libraries(st3-clone PRIVATE
-    st3play
-    st3_doc
-    ${SDL2_LIBRARIES}
-    m
-)
 
 enable_testing()
 add_test(NAME smoke_render

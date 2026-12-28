@@ -22,6 +22,9 @@ int main(int argc, char **argv) {
     }
     const char *note_path = argv[1];
 
+#ifdef SDL_MAIN_HANDLED
+    SDL_SetMainReady();
+#endif
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
 
     /* 1. Device-name ownership & reopen */
