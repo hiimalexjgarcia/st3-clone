@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "dig.h"
+#include "digcmd.h"
 #include "digdata.h"
+#include "digread.h"
 #include "st3_mixer_hooks.h"
 #include <SDL2/SDL.h>
 
@@ -13,10 +15,59 @@ static char g_last_error[256] = "ok";
 static bool g_initialized = false;
 static bool g_module_loaded = false;
 static bool g_paused = false;
+static bool g_pattern_loop = false;
+static bool g_auditioning = false;
+static int g_audition_saved_pat = 0;
+static uint8_t g_saved_order[MAX_ORDERS];
+static uint8_t g_saved_channels[32];
+static uint32_t g_mute_mask = 0;
 static int g_mix_rate = 44100;
 static int g_mix_buffer_frames = 1024;
 static int g_soundcard = SOUNDCARD_GUS;
 static int g_last_tempo = 125;
+
+static void restore_order_if_looping_locked(void) {
+    if (!g_pattern_loop) return;
+    memcpy(song.order, g_saved_order, MAX_ORDERS);
+    song.order[MAX_ORDERS] = 255;
+    g_pattern_loop = false;
+}
+
+static void end_audition_locked(void) {
+    if (!g_auditioning) return;
+    song.np_pat = (int16_t)g_audition_saved_pat;
+    g_auditioning = false;
+    audio.playing = false;
+    shutupsounds();
+}
+
+static void apply_mute_mask_locked(void) {
+    if (!g_module_loaded) return;
+    bool silenced_any = false;
+    for (int ch = 0; ch < 32; ch++) {
+        uint8_t base = g_saved_channels[ch];
+        if (base & 0x80u) {
+            song.header.channel[ch] = base;
+            continue;
+        }
+        if (g_mute_mask & (1u << ch)) {
+            song.header.channel[ch] = (uint8_t)(base | 0x80u);
+            int hw = base & 0x7Fu;
+            if (hw < ACHANNELS) {
+                zchn_t *zc = &song._zchn[hw];
+                if (zc->achannelused) {
+                    zc->avol = 0;
+                    if (hw >= 16 && hw <= 24) zc->addherzretrigvol = 1;
+                    setvol(zc);
+                    silenced_any = true;
+                }
+            }
+        } else {
+            song.header.channel[ch] = base;
+        }
+    }
+    if (silenced_any) updateregs();
+}
 
 static void set_error(const char *msg) {
     if (!msg) msg = "unknown error";
@@ -63,6 +114,12 @@ int st3_engine_init(int mix_rate, int mix_buffer_frames, int soundcard) {
     unlockMixer();
     g_module_loaded = false;
     g_paused = false;
+    g_pattern_loop = false;
+    g_auditioning = false;
+    g_audition_saved_pat = 0;
+    g_mute_mask = 0;
+    memset(g_saved_order, 0xFF, sizeof(g_saved_order));
+    memset(g_saved_channels, 0xFF, sizeof(g_saved_channels));
     g_initialized = true;
     set_error("ok");
     return 0;
@@ -74,6 +131,208 @@ void st3_engine_shutdown(void) {
     g_initialized = false;
     g_module_loaded = false;
     g_paused = false;
+    g_pattern_loop = false;
+    g_auditioning = false;
+    g_audition_saved_pat = 0;
+    g_mute_mask = 0;
+}
+
+void st3_engine_set_soundcard(int soundcard) {
+    if (soundcard != SOUNDCARD_GUS && soundcard != SOUNDCARD_SBPRO && soundcard != -1) {
+        return;
+    }
+    g_soundcard = soundcard;
+}
+
+int st3_engine_soundcard_pref(void) {
+    return g_soundcard;
+}
+
+int st3_engine_reinit(int mix_rate, int mix_buffer_frames, int soundcard) {
+    uint32_t saved_mute = g_mute_mask;
+    if (g_initialized) st3_engine_shutdown();
+    int rc = st3_engine_init(mix_rate, mix_buffer_frames, soundcard);
+    if (rc == 0) g_mute_mask = saved_mute;
+    return rc;
+}
+
+int st3_engine_patch_pattern(int pat, const uint8_t *packed, size_t packed_len) {
+    if (!g_initialized || !g_module_loaded) return -1;
+    if (pat < 0 || pat >= MAX_PATTERNS || !packed || packed_len == 0 || packed_len > 0x7FFDu) {
+        return -1;
+    }
+    uint8_t *copy = (uint8_t *)calloc(1, packed_len + 2u);
+    if (!copy) return -1;
+    memcpy(copy, packed, packed_len);
+
+    lockMixer();
+    if (!g_module_loaded || pat >= (int)song.header.patnum) {
+        unlockMixer();
+        free(copy);
+        return -1;
+    }
+    uint8_t *old = song.patp[pat];
+    song.patp[pat] = copy;
+    if (song.np_pat == pat || song.np_patseg == old) {
+        song.np_patseg = copy;
+        song.np_patoff = -1;
+    }
+    unlockMixer();
+    free(old);
+    return 0;
+}
+
+int st3_engine_patch_orders(const uint8_t *orders, uint16_t ord_num) {
+    if (!g_initialized || !g_module_loaded || !orders || ord_num > MAX_ORDERS) return -1;
+    lockMixer();
+    if (!g_module_loaded) {
+        unlockMixer();
+        return -1;
+    }
+    memset(g_saved_order, 255, sizeof(g_saved_order));
+    if (ord_num > 0) memcpy(g_saved_order, orders, ord_num);
+    song.header.ordnum = ord_num;
+    if (!g_pattern_loop) {
+        memset(song.order, 255, sizeof(song.order));
+        if (ord_num > 0) memcpy(song.order, orders, ord_num);
+        if (song.np_ord > (int16_t)ord_num) song.np_ord = (int16_t)ord_num;
+    }
+    unlockMixer();
+    return 0;
+}
+
+int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t global_vol, const char *name) {
+    if (!g_initialized || !g_module_loaded) return -1;
+    uint8_t gvol = global_vol > 64u ? 64u : global_vol;
+    lockMixer();
+    if (!g_module_loaded) {
+        unlockMixer();
+        return -1;
+    }
+    song.header.initspeed = init_speed;
+    song.header.inittempo = init_tempo;
+    song.header.globalvol = gvol;
+    if (name) {
+        memset(song.header.name, 0, sizeof(song.header.name));
+        for (size_t i = 0; i < 27u && name[i] != '\0'; i++) {
+            song.header.name[i] = name[i];
+        }
+    }
+    if (init_speed > 0) setspeed(init_speed);
+    g_last_tempo = init_tempo ? init_tempo : 125;
+    if (audio.bpm2SamplesPerTickInt[g_last_tempo] != 0) settempo((uint8_t)g_last_tempo);
+    setglobalvol((int8_t)gvol);
+    for (int i = 0; i < ACHANNELS; i++) {
+        if (song._zchn[i].achannelused) {
+            if (i >= 16 && i <= 24) song._zchn[i].addherzretrigvol = 1;
+            setvol(&song._zchn[i]);
+        }
+    }
+    updateregs();
+    unlockMixer();
+    return 0;
+}
+
+int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
+                                    uint32_t lbeg, uint32_t lend, uint8_t flags, const char *name) {
+    if (!g_initialized || !g_module_loaded || ins1 < 1 || ins1 > MAX_INSTRUMENTS) return -1;
+    if (vol > 64u) vol = 64u;
+    if (c2spd < 1000u) c2spd = 1000u;
+    if (c2spd > 65535u) c2spd = 65535u;
+    lockMixer();
+    if (!g_module_loaded || ins1 > (int)song.header.insnum) {
+        unlockMixer();
+        return -1;
+    }
+    ds_smp *ins = &song.ins[ins1 - 1];
+    if (ins->type != 1) {
+        unlockMixer();
+        return -1;
+    }
+    ins->vol = vol;
+    ins->c2spd = c2spd;
+    if (name) {
+        memset(ins->name, 0, sizeof(ins->name));
+        for (size_t i = 0; i < 28u && name[i] != '\0'; i++) ins->name[i] = name[i];
+    }
+    if (ins->baseptr != NULL && ins->length > 0) {
+        int8_t *p = ins->baseptr;
+        if (lend > ins->length) lend = ins->length;
+        if (lbeg > lend) lbeg = lend;
+        if (lend <= lbeg) flags &= (uint8_t)~1u;
+
+        if (ins->lend512 > 0) {
+            for (uint32_t i = ins->lend512; i < ins->length; i++) p[i] = p[i + 512];
+            ins->lend512 = 0;
+        }
+        ins->lbeg = lbeg;
+        ins->lend = lend;
+        ins->flags = (uint8_t)((ins->flags & ~1u) | (flags & 1u));
+
+        if (ins->flags & 1u) {
+            for (int64_t i = (int64_t)ins->length - 1; i >= (int64_t)ins->lend; i--) {
+                p[i + 512] = p[i];
+            }
+            for (uint32_t i = 0; i < 512u; i++) {
+                p[ins->lend + i] = p[ins->lbeg + i];
+            }
+            ins->lend512 = (uint16_t)ins->lend;
+        } else {
+            int8_t *tail = p + ins->length;
+            int8_t a = tail[-1];
+            for (uint32_t i = 0; i < 512u; i++) {
+                *tail++ = a;
+                if (a > 0) {
+                    a -= 4;
+                    if (a < 0) a = 0;
+                } else if (a < 0) {
+                    a += 4;
+                    if (a > 0) a = 0;
+                }
+            }
+            for (int i = 0; i < 16; i++) {
+                zchn_t *zc = &song._zchn[i];
+                if (zc->achannelused && zc->lastins == (uint8_t)ins1 && zc->m_base == ins->baseptr) {
+                    zc->m_loop = 65535u;
+                    zc->m_end = (uint16_t)(ins->length + 32u);
+                }
+            }
+        }
+    }
+    unlockMixer();
+    return 0;
+}
+
+int st3_engine_patch_instrument_adlib(int ins1, uint8_t vol, uint32_t c2spd,
+                                      const uint8_t d00_d0b[12], const char *name) {
+    if (!g_initialized || !g_module_loaded || ins1 < 1 || ins1 > MAX_INSTRUMENTS || !d00_d0b) return -1;
+    if (vol > 64u) vol = 64u;
+    if (c2spd < 1000u) c2spd = 1000u;
+    if (c2spd > 65535u) c2spd = 65535u;
+    lockMixer();
+    if (!g_module_loaded || ins1 > (int)song.header.insnum) {
+        unlockMixer();
+        return -1;
+    }
+    ds_adl *adl = (ds_adl *)&song.ins[ins1 - 1];
+    if (adl->type < 2 || adl->type > 7) {
+        unlockMixer();
+        return -1;
+    }
+    adl->vol = vol;
+    adl->c2spd = c2spd;
+    memcpy(&adl->D00, d00_d0b, 12);
+    if (name) {
+        memset(adl->name, 0, sizeof(adl->name));
+        for (size_t i = 0; i < 28u && name[i] != '\0'; i++) adl->name[i] = name[i];
+    }
+    for (int i = 16; i < 25; i++) {
+        if (song._zchn[i].lastadlins == (uint8_t)ins1) {
+            song._zchn[i].lastadlins = 101;
+        }
+    }
+    unlockMixer();
+    return 0;
 }
 
 int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
@@ -88,6 +347,9 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
     lockMixer();
     audio.playing = false;
     g_paused = false;
+    g_pattern_loop = false;
+    g_auditioning = false;
+    g_audition_saved_pat = 0;
     shutupsounds();
     free_song_allocs();
     unlockMixer();
@@ -98,6 +360,9 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
     if (!ok) {
         g_module_loaded = false;
         g_paused = false;
+        g_pattern_loop = false;
+        g_auditioning = false;
+        g_audition_saved_pat = 0;
         if (!initMusic(g_mix_rate, g_mix_buffer_frames)) {
             g_initialized = false;
             set_error("load failed and engine re-init failed");
@@ -110,9 +375,17 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
         set_error("load_st3_from_ram failed");
         return -1;
     }
+    lockMixer();
     g_module_loaded = true;
     g_paused = false;
+    g_pattern_loop = false;
+    g_auditioning = false;
+    g_audition_saved_pat = 0;
+    memcpy(g_saved_order, song.order, MAX_ORDERS);
+    memcpy(g_saved_channels, song.header.channel, 32);
+    apply_mute_mask_locked();
     g_last_tempo = song.header.inittempo ? song.header.inittempo : 125;
+    unlockMixer();
     set_error("ok");
     return 0;
 }
@@ -152,6 +425,9 @@ void st3_engine_play_at(int order, int row) {
     if (row < 0) row = 0;
     if (row > 63) row = 63;
     lockMixer();
+    end_audition_locked();
+    restore_order_if_looping_locked();
+    apply_mute_mask_locked();
     if (zplaysong((int16_t)order)) {
         song.np_row = (int16_t)row;
         song.np_patoff = -1;
@@ -165,9 +441,41 @@ void st3_engine_play(int order) {
     st3_engine_play_at(order, 0);
 }
 
+void st3_engine_play_pattern(int pattern, int row) {
+    if (!g_initialized || !g_module_loaded) return;
+    lockMixer();
+    if (song.header.patnum == 0) {
+        unlockMixer();
+        return;
+    }
+    if (pattern < 0) pattern = 0;
+    if (pattern >= (int)song.header.patnum) pattern = (int)song.header.patnum - 1;
+    if (row < 0) row = 0;
+    if (row > 63) row = 63;
+    end_audition_locked();
+    if (!g_pattern_loop) {
+        memcpy(g_saved_order, song.order, MAX_ORDERS);
+    }
+    song.order[0] = (uint8_t)pattern;
+    memset(song.order + 1, 255, MAX_ORDERS);
+    g_pattern_loop = true;
+    apply_mute_mask_locked();
+    if (zplaysong(0)) {
+        song.np_row = (int16_t)row;
+        song.np_patoff = -1;
+        audio.playing = true;
+        g_paused = false;
+    } else {
+        restore_order_if_looping_locked();
+    }
+    unlockMixer();
+}
+
 void st3_engine_stop(void) {
     if (!g_initialized) return;
     lockMixer();
+    end_audition_locked();
+    restore_order_if_looping_locked();
     shutupsounds();
     audio.playing = false;
     g_paused = false;
@@ -177,6 +485,10 @@ void st3_engine_stop(void) {
 void st3_engine_toggle_pause(void) {
     if (!g_initialized || !g_module_loaded) return;
     lockMixer();
+    if (g_auditioning) {
+        unlockMixer();
+        return;
+    }
     if (audio.playing) {
         audio.playing = false;
         g_paused = true;
@@ -194,6 +506,9 @@ void st3_engine_goto(int order, int row) {
     if (row < 0) row = 0;
     if (row > 63) row = 63;
     lockMixer();
+    end_audition_locked();
+    restore_order_if_looping_locked();
+    apply_mute_mask_locked();
     if (audio.playing && audio.samplesPerTickInt != 0) {
         zgotosong((int16_t)order, (int16_t)row);
     } else {
@@ -203,6 +518,106 @@ void st3_engine_goto(int order, int row) {
         }
         audio.playing = false;
     }
+    unlockMixer();
+}
+
+void st3_engine_toggle_mute(int ch) {
+    if (ch < 0 || ch >= 32) return;
+    if (!g_initialized) return;
+    lockMixer();
+    g_mute_mask ^= (1u << ch);
+    apply_mute_mask_locked();
+    unlockMixer();
+}
+
+void st3_engine_solo_channel(int ch) {
+    if (ch < 0 || ch >= 32) return;
+    if (!g_initialized) return;
+    lockMixer();
+    uint32_t active_mask = 0;
+    if (g_module_loaded) {
+        for (int i = 0; i < 32; i++) {
+            if (!(g_saved_channels[i] & 0x80u)) active_mask |= (1u << i);
+        }
+    }
+    if (active_mask == 0) active_mask = 0xFFFFFFFFu;
+    uint32_t desired = active_mask & ~(1u << ch);
+    if ((g_mute_mask & active_mask) == desired) g_mute_mask = 0;
+    else g_mute_mask = desired;
+    apply_mute_mask_locked();
+    unlockMixer();
+}
+
+void st3_engine_clear_mutes(void) {
+    if (!g_initialized) return;
+    lockMixer();
+    g_mute_mask = 0;
+    apply_mute_mask_locked();
+    unlockMixer();
+}
+
+uint32_t st3_engine_mute_mask(void) {
+    if (!g_initialized) return g_mute_mask;
+    lockMixer();
+    uint32_t m = g_mute_mask;
+    unlockMixer();
+    return m;
+}
+
+void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol) {
+    if (!g_initialized || !g_module_loaded) return;
+    if (note == 0xFFu) return;
+    if (ch < 0 || ch >= 32) ch = 0;
+    if (ins < 1 || ins > MAX_INSTRUMENTS) return;
+
+    lockMixer();
+    if (ins > song.header.insnum) {
+        unlockMixer();
+        return;
+    }
+    const ds_smp *si = &song.ins[ins - 1];
+    if (si->type == 1) {
+        if (!si->baseptr || si->length == 0) {
+            unlockMixer();
+            return;
+        }
+    } else if (si->type != 2) {
+        unlockMixer();
+        return;
+    }
+
+    if (!audio.playing) {
+        if (audio.samplesPerTickInt == 0) {
+            if (!zplaysong(0)) {
+                unlockMixer();
+                return;
+            }
+            shutupsounds();
+        }
+        g_audition_saved_pat = song.np_pat;
+        song.np_pat = 255;
+        g_auditioning = true;
+        audio.playing = true;
+    }
+
+    uint8_t hw = 0;
+    if (si->type == 2) {
+        hw = 16;
+    } else {
+        uint8_t mapped = g_saved_channels[ch];
+        if (!(mapped & 0x80u) && mapped <= 15u) hw = mapped;
+        else hw = 0;
+    }
+
+    zchn_t *z = &song._zchn[hw];
+    z->channelnum = hw;
+    z->note = note;
+    z->ins = ins;
+    z->vol = vol;
+    z->cmd = 0;
+    z->info = 0;
+    donewnote(hw, false);
+    updateregs();
     unlockMixer();
 }
 
@@ -240,6 +655,8 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
     if (!buf) { fclose(f); set_error("oom"); return -1; }
 
     lockMixer();
+    end_audition_locked();
+    restore_order_if_looping_locked();
     bool prev_render_flag = renderToWavFlag;
     renderToWavFlag = true;
     WAVRender_Flag = true;
@@ -308,10 +725,13 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     out->mix_rate = (int)audio.outputFreq;
     out->mix_buffer_frames = st3_audio_frames();
     out->soundcard = (int)audio.soundcardtype;
-    out->playing = audio.playing;
+    out->soundcard_pref = g_soundcard;
+    out->playing = audio.playing && !g_auditioning;
     out->paused = g_paused;
+    out->pattern_loop = g_pattern_loop;
+    out->mute_mask = g_mute_mask;
     out->order = song.breakpat ? song.np_ord : ((song.np_ord > 0) ? (song.np_ord - 1) : 0);
-    out->pattern = song.np_pat;
+    out->pattern = g_auditioning ? g_audition_saved_pat : song.np_pat;
     out->row = song.np_row;
     out->speed = song.musicmax ? song.musicmax : song.header.initspeed;
     out->tempo = current_tempo();
