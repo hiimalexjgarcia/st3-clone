@@ -528,6 +528,95 @@ static int test_telemetry_and_scopes(const char *note_path, int16_t *pcm) {
     return 0;
 }
 
+static int test_playback_parity_regressions(int16_t *pcm) {
+    /* 1. High-frequency hz >= 65536 (dig.c:307) regression on SBPro & GUS */
+    for (int sc = 1; sc >= 0; sc--) {
+        if (check(st3_engine_init(44100, 1024, sc) == 0, "hf reg init")) return 1;
+        st3_doc_t doc;
+        if (check(st3_doc_new_empty(&doc) == 0, "hf reg new_empty")) return 1;
+        uint8_t sine[64];
+        for (int i = 0; i < 64; i++) {
+            int v = (i < 32) ? (128 + i * 3) : (128 + (63 - i) * 3 - 96);
+            sine[i] = (uint8_t)v;
+        }
+        if (check(st3_doc_load_pcm_mem(&doc, 1, sine, sizeof(sine), 16312u, "HiSine") == 0, "hf reg pcm")) {
+            st3_doc_free(&doc); return 1;
+        }
+        if (check(st3_doc_set_instrument_params(&doc, 1, 64, 16312u, 0, 64, 1) == 0, "hf reg params")) {
+            st3_doc_free(&doc); return 1;
+        }
+        st3_cell_t *c0 = st3_doc_cell(&doc, 0, 0, 0);
+        c0->note = 0x67; c0->ins = 1; c0->vol = 64; /* G-6 */
+        st3_cell_t *c1 = st3_doc_cell(&doc, 0, 1, 0);
+        c1->note = 0x69; c1->ins = 1; c1->vol = 64; c1->cmd = 7; c1->info = 0x01; /* A-6 G01 */
+        st3_cell_t *c2 = st3_doc_cell(&doc, 0, 2, 0);
+        c2->cmd = 5; c2->info = 0xE4; /* EE4 */
+        st3_cell_t *c3 = st3_doc_cell(&doc, 0, 3, 0);
+        c3->cmd = 5; c3->info = 0x00; /* E00 */
+        if (check(load_and_start_fx(&doc) == 0, "hf reg start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+
+        int peak = render_peak_chunks(pcm, 4096);
+        st3_engine_telemetry_t tel;
+        st3_engine_get_telemetry(&tel);
+        if (check(peak > 100, "hf reg non-silent")) return 1;
+        if (check((tel.ch[0].speed >> 16) < 64u, "hf reg speed no overflow")) return 1;
+        st3_engine_shutdown();
+    }
+
+    /* 2. GUS defaultpan252 track-to-channel mapping regression */
+    {
+        if (check(st3_engine_init(44100, 1024, 0) == 0, "pan reg init GUS")) return 1;
+        st3_doc_t doc;
+        if (check(st3_doc_new_empty(&doc) == 0, "pan reg new_empty")) return 1;
+        uint8_t sine[64];
+        for (int i = 0; i < 64; i++) {
+            int v = (i < 32) ? (128 + i * 3) : (128 + (63 - i) * 3 - 96);
+            sine[i] = (uint8_t)v;
+        }
+        if (check(st3_doc_load_pcm_mem(&doc, 1, sine, sizeof(sine), 8363u, "PanSine") == 0, "pan reg pcm")) {
+            st3_doc_free(&doc); return 1;
+        }
+        if (check(st3_doc_set_instrument_params(&doc, 1, 64, 8363u, 0, 64, 1) == 0, "pan reg params")) {
+            st3_doc_free(&doc); return 1;
+        }
+        doc.master_vol = 0x80u | 0x30u;
+        doc.has_default_pan = true;
+        doc.channels[0] = 0u; /* L1 */
+        doc.default_pan[0] = 0x2Fu; /* hard right */
+        doc.channels[1] = 8u; /* R1 */
+        doc.default_pan[1] = 0x20u; /* hard left */
+        st3_doc_set_header(&doc);
+
+        st3_cell_t *c1 = st3_doc_cell(&doc, 0, 0, 1);
+        c1->note = 0x40; c1->ins = 1; c1->vol = 64; /* C-4 on track 1 (hw 8) */
+        if (check(load_and_start_fx(&doc) == 0, "pan reg start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+
+        double sum_l = 0.0, sum_r = 0.0;
+        int rem = 4096;
+        while (rem > 0) {
+            int n = rem > 256 ? 256 : rem;
+            st3_engine_lock();
+            st3_engine_render(pcm, n);
+            st3_engine_unlock();
+            for (int i = 0; i < n; i++) {
+                double l = (double)pcm[i * 2];
+                double r = (double)pcm[i * 2 + 1];
+                sum_l += l * l;
+                sum_r += r * r;
+            }
+            rem -= n;
+        }
+        st3_engine_telemetry_t tel;
+        st3_engine_get_telemetry(&tel);
+        if (check(sum_l > 0.0 && sum_l > sum_r * 9.0, "pan reg track 1 hard left on GUS")) return 1;
+        if (check(tel.ch[1].pan == 0u, "pan reg telemetry ch[1].pan == 0")) return 1;
+        st3_engine_shutdown();
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: test_engine note.s3m\n");
@@ -1028,6 +1117,7 @@ int main(int argc, char **argv) {
     st3_engine_shutdown();
     if (test_telemetry_and_scopes(note_path, pcm) != 0) return 1;
     if (test_s3m_effects_parity(pcm) != 0) return 1;
+    if (test_playback_parity_regressions(pcm) != 0) return 1;
     SDL_Quit();
     printf("ok\n");
     return 0;

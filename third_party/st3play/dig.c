@@ -111,11 +111,14 @@ void loadheaderparms(void) // and variables
 
 void loadheaderpans(void) // pannings
 {
-	zchn_t *c = song._zchn;
-	for (int32_t i = 0; i < 32; i++, c++)
+	if (song.header.defaultpan252 != 252)
+		return;
+
+	for (int32_t i = 0; i < 32; i++)
 	{
-		if (song.defaultpan[i] & 32)
-			c->apanpos = 0xF0 | (song.defaultpan[i] & 0xF); // 8bb: the 0xF0 part means that this channel has a pan set
+		const uint8_t chn = song.header.channel[i];
+		if ((chn & 128) == 0 && chn < ACHANNELS && (song.defaultpan[i] & 32))
+			song._zchn[chn].apanpos = 0xF0 | (song.defaultpan[i] & 0xF); // 8bb: the 0xF0 part means that this channel has a pan set
 	}
 }
 
@@ -304,7 +307,7 @@ void setspd(zchn_t *ch)
 		// 8bb: hz is above 65535, slow calculation needed
 		const uint16_t quotient  = (uint16_t)(hz / audio.notemixingspeed);
 		const uint16_t remainder = (uint16_t)(hz % audio.notemixingspeed);
-		ch->m_speed = (quotient << 16) | ((remainder << 16) / audio.notemixingspeed);
+		ch->m_speed = ((uint32_t)quotient << 16) | (((uint32_t)remainder << 16) / (uint32_t)audio.notemixingspeed);
 	}
 
 	// 8bb: for AdLib

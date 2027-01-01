@@ -23,6 +23,12 @@ done
 for f in "${ST3_TEST_S3M:-}" "${ST3_TEST_ARMANI:-}"; do
   [ -n "$f" ] && [ -f "$f" ] && "$EXE" "$f"
 done
+MODULES_DIR="${ST3_TEST_MODULES_DIR:-$ROOT/reference/modules}"
+if [ -d "$MODULES_DIR" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] && "$EXE" "$f"
+  done < <(find "$MODULES_DIR" -maxdepth 1 -type f -iname '*.s3m' | sort)
+fi
 # random bytes + SCRM-stamped buffers to exercise decode/write_back past magic check
 "$PYTHON" - <<'PY' "$EXE"
 import os,struct,subprocess,sys,tempfile

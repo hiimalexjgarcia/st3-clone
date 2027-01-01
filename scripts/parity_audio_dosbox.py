@@ -31,6 +31,18 @@ def find_ci_file(directory, target_lower):
     return None
 
 
+def discover_s3m_files(directory):
+    if not os.path.isdir(directory):
+        return []
+    files = []
+    for name in os.listdir(directory):
+        full = os.path.join(directory, name)
+        if os.path.isfile(full) and name.lower().endswith(".s3m"):
+            files.append(full)
+    files.sort(key=lambda p: os.path.basename(p).lower())
+    return files
+
+
 def align16(n):
     return (n + 15) & ~15
 
@@ -181,8 +193,10 @@ def read_wav_stereo_i16(path):
 
 
 def dc_block(xs, r=0.995):
+    if not xs:
+        return []
     out = [0.0] * len(xs)
-    prev_x = 0.0
+    prev_x = xs[0]
     prev_y = 0.0
     for i, x in enumerate(xs):
         y = x - prev_x + r * prev_y
@@ -296,6 +310,16 @@ def compare_wavs(ref_wav, clone_wav):
 
     ro = first_onset_sample(rl, rr, sr)
     co = first_onset_sample(cl, cr, sr)
+    if ro < 0 and co < 0:
+        peak_ref_all = max(max((abs(v) for v in rl), default=0.0), max((abs(v) for v in rr), default=0.0))
+        peak_clone_all = max(max((abs(v) for v in cl), default=0.0), max((abs(v) for v in cr), default=0.0))
+        return {
+            "ok": True,
+            "silent": True,
+            "peak_ref_db": dbfs(peak_ref_all),
+            "peak_clone_db": dbfs(peak_clone_all),
+            "reason": "both silent",
+        }
     if ro < 0 or co < 0:
         return {"ok": False, "reason": f"silent audio (ref_onset={ro}, clone_onset={co})"}
 
@@ -441,10 +465,16 @@ rate=44100
             xsend.send_combo(disp, key, mods, delay=0.04, target="dosbox")
             time.sleep(after)
 
+        size_bytes = os.path.getsize(s3m_path)
+        if mode == "gus":
+            load_wait = max(1.2, 1.0 + size_bytes / (256.0 * 1024.0))
+        else:
+            load_wait = max(1.0, 0.8 + size_bytes / (512.0 * 1024.0))
+
         send("F1", after=0.7)
         send("L", "CTRL", after=0.7)
         send("DOWN", after=0.35)
-        send("ENTER", after=1.0)
+        send("ENTER", after=load_wait)
         # Switch to InfoPage stopped, then arm capture and start playback ONCE via Shift+F5
         send("F5", after=0.35)
         send("F8", after=0.3)
@@ -477,7 +507,12 @@ def main():
     ap = argparse.ArgumentParser(description="Compare st3-clone audio vs ST3.EXE in DOSBox.")
     ap.add_argument("--check", action="store_true", help="Verify prerequisites only.")
     ap.add_argument("--case", default="all",
-                    choices=["all", "armani-sbpro", "armani-gus", "adlib", "effects", "example-smp"])
+                    choices=["all", "armani-sbpro", "armani-gus", "adlib", "effects", "example-smp", "modules", "full"])
+    ap.add_argument("--modules-dir", default=os.path.join(ROOT_DIR, "reference", "modules"))
+    ap.add_argument("--module", action="append", default=None,
+                    help="Single S3M module path to test directly (repeatable).")
+    ap.add_argument("--soundcard", default="both", choices=["both", "sbpro", "gus"],
+                    help="Soundcard(s) to test for --module and --case modules/full.")
     ap.add_argument("--seconds", type=int, default=6)
     ap.add_argument("--out-dir", default="")
     ap.add_argument("--keep-wavs", action="store_true")
@@ -516,21 +551,40 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     own_out = not args.out_dir
 
+    sc_list = ("sbpro", "gus") if args.soundcard == "both" else (args.soundcard,)
     cases = []
-    if args.case in ("all", "armani-sbpro") and armani:
-        cases.append(("armani-sbpro", armani, "sbpro"))
-    if args.case in ("all", "armani-gus") and armani:
-        cases.append(("armani-gus", armani, "gus"))
-    if args.case in ("all", "adlib"):
-        adlib_mel = os.path.join(out_dir, "adlib_melody.s3m")
-        build_adlib_melody_s3m(adlib_mel)
-        cases.append(("adlib", adlib_mel, "sbpro"))
-    if args.case in ("all", "effects") and os.path.isfile(effects_s3m):
-        cases.append(("effects", effects_s3m, "sbpro"))
-    if args.case in ("all", "example-smp") and example_smp:
-        wrapped = os.path.join(out_dir, "example_smp.s3m")
-        build_example_smp_s3m(example_smp, wrapped)
-        cases.append(("example-smp", wrapped, "sbpro"))
+    if args.module:
+        for mod_path in args.module:
+            if not os.path.isfile(mod_path):
+                print(f"missing module: {mod_path}", file=sys.stderr)
+                if own_out and not args.keep_wavs:
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                return 1
+            base = os.path.basename(mod_path)
+            stem = os.path.splitext(base)[0]
+            for sc in sc_list:
+                cases.append((f"{stem}-{sc}", mod_path, sc))
+    else:
+        include_core = args.case in ("all", "full")
+        if (include_core or args.case == "armani-sbpro") and armani:
+            cases.append(("armani-sbpro", armani, "sbpro"))
+        if (include_core or args.case == "armani-gus") and armani:
+            cases.append(("armani-gus", armani, "gus"))
+        if include_core or args.case == "adlib":
+            adlib_mel = os.path.join(out_dir, "adlib_melody.s3m")
+            build_adlib_melody_s3m(adlib_mel)
+            cases.append(("adlib", adlib_mel, "sbpro"))
+        if (include_core or args.case == "effects") and os.path.isfile(effects_s3m):
+            cases.append(("effects", effects_s3m, "sbpro"))
+        if (include_core or args.case == "example-smp") and example_smp:
+            wrapped = os.path.join(out_dir, "example_smp.s3m")
+            build_example_smp_s3m(example_smp, wrapped)
+            cases.append(("example-smp", wrapped, "sbpro"))
+        if args.case in ("modules", "full"):
+            for mod_path in discover_s3m_files(args.modules_dir):
+                stem = os.path.splitext(os.path.basename(mod_path))[0]
+                for sc in sc_list:
+                    cases.append((f"{stem}-{sc}", mod_path, sc))
 
     if not cases:
         print("no matching cases available", file=sys.stderr)
@@ -538,8 +592,8 @@ def main():
             shutil.rmtree(out_dir, ignore_errors=True)
         return 1
 
-    print(f"{'Case':<14} {'Dur':>5} {'Lag':>6} {'RefPk':>7} {'ClnPk':>7} {'RMS d':>7} {'LR d':>6} {'EnvCorr':>8} {'ZCR rel':>8}  Status")
-    print("-" * 89)
+    print(f"{'Case':<26} {'Dur':>5} {'Lag':>6} {'RefPk':>7} {'ClnPk':>7} {'RMS d':>7} {'LR d':>6} {'EnvCorr':>8} {'ZCR rel':>8}  Status")
+    print("-" * 101)
     all_ok = True
     try:
         for name, s3m, sc in cases:
@@ -553,13 +607,17 @@ def main():
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             res = compare_wavs(ref_wav, clone_wav)
+            if res.get("silent"):
+                print(f"{name:<26} {'-':>5} {'-':>6} {res['peak_ref_db']:>6.1f}d {res['peak_clone_db']:>6.1f}d "
+                      f"{'-':>7} {'-':>6} {'-':>8} {'-':>8}  PASS (both silent)")
+                continue
             if not res["ok"]:
                 all_ok = False
                 if "dur_s" not in res:
-                    print(f"{name:<14} {'-':>5} {'-':>6} {'-':>7} {'-':>7} {'-':>7} {'-':>6} {'-':>8} {'-':>8}  FAIL ({res['reason']})")
+                    print(f"{name:<26} {'-':>5} {'-':>6} {'-':>7} {'-':>7} {'-':>7} {'-':>6} {'-':>8} {'-':>8}  FAIL ({res['reason']})")
                     continue
             status = "PASS" if res["ok"] else f"FAIL ({res['reason']})"
-            print(f"{name:<14} {res['dur_s']:>4.2f}s {res['lag_ms']:>+4d}ms {res['peak_ref_db']:>6.1f}d {res['peak_clone_db']:>6.1f}d "
+            print(f"{name:<26} {res['dur_s']:>4.2f}s {res['lag_ms']:>+4d}ms {res['peak_ref_db']:>6.1f}d {res['peak_clone_db']:>6.1f}d "
                   f"{res['rms_delta_db']:>+6.1f}d {res['lr_delta_db']:>5.1f}d {res['env_corr']:>8.3f} {res['zcr_rel']:>8.3f}  {status}")
     finally:
         if own_out and not args.keep_wavs:

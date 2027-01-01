@@ -96,3 +96,53 @@ PY
 else
   echo "skip-armani (set ST3_TEST_ARMANI)"
 fi
+
+MODULES_DIR="${ST3_TEST_MODULES_DIR:-$ROOT/reference/modules}"
+found_ref_modules=0
+if [ -d "$MODULES_DIR" ]; then
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    found_ref_modules=1
+    base="$(basename "$src")"
+    rewritten="$TMP/refmod-$base"
+    "$BIN" "$src" --save-s3m "$rewritten" >/dev/null
+    for sc in gus sbpro; do
+      wava="$TMP/refmod-${base}-${sc}-a.wav"
+      wavb="$TMP/refmod-${base}-${sc}-b.wav"
+      "$BIN" "$src" --render-wav "$wava" --wav-seconds 5 --wav-rate 44100 --soundcard "$sc" >/dev/null
+      "$BIN" "$rewritten" --render-wav "$wavb" --wav-seconds 5 --wav-rate 44100 --soundcard "$sc" >/dev/null
+      "$PYTHON" -B - "$wava" "$wavb" "$base" "$sc" "$src" <<'PY'
+import array, hashlib, sys, wave
+a, b, base, sc, src = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+with open(src, 'rb') as sf:
+  hdr = sf.read(49)
+global_vol = hdr[48] if len(hdr) >= 49 else 64
+def read_wav(p):
+  with wave.open(p, 'rb') as w:
+    assert w.getnchannels() == 2, (base, sc, w.getnchannels())
+    assert w.getsampwidth() == 2, (base, sc, w.getsampwidth())
+    assert w.getframerate() == 44100, (base, sc, w.getframerate())
+    frames = w.getnframes()
+    raw = w.readframes(frames)
+  samples = array.array('h')
+  samples.frombytes(raw)
+  if sys.byteorder == 'big':
+    samples.byteswap()
+  return frames, raw, samples
+fa, ra, sa = read_wav(a)
+fb, rb, sb = read_wav(b)
+assert fa > 0 and fb > 0 and len(sa) > 0, (base, sc, fa, fb)
+peak = max(abs(min(sa)), abs(max(sa)))
+if global_vol != 0:
+  assert peak > 100, (base, sc, peak)
+ha = hashlib.sha256(ra).hexdigest()
+hb = hashlib.sha256(rb).hexdigest()
+assert ha == hb, (base, sc, ha, hb)
+PY
+    done
+    echo "ok-ref-module-$base (gus+sbpro)"
+  done < <(find "$MODULES_DIR" -maxdepth 1 -type f -iname '*.s3m' | sort)
+fi
+if [ "$found_ref_modules" -eq 0 ]; then
+  echo "skip-ref-modules (add .s3m files to reference/modules or set ST3_TEST_MODULES_DIR)"
+fi

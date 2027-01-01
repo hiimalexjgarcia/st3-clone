@@ -8,6 +8,7 @@ This project is licensed under GPL-2.0-or-later. It includes or derives work fro
 - Pinned commit: `c29e95de164a089e62b7c74c0214e302c7a5c1e7`
 - License: BSD 3-Clause
 - Used for: S3M playback/replay engine reference and vendored core implementation.
+- Local modifications in `third_party/st3play/dig.c`: fixed unsigned 32-bit shift overflow in `setspd()` (when `hz >= 65536` and `remainder >= 32768`), and guarded/remapped `loadheaderpans()` to require `defaultpan252 == 252` and index `song._zchn` by `song.header.channel[i]` instead of track index `i`.
 
 Copyright (c) 2023-2026, Olav Sørensen
 All rights reserved.

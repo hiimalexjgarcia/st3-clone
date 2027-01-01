@@ -314,6 +314,19 @@ int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ult
     return 0;
 }
 
+static void apply_default_pans_locked(void) {
+    for (int h = 0; h < ACHANNELS; h++) {
+        song._zchn[h].apanpos = 0;
+    }
+    if (song.header.defaultpan252 != 252u) return;
+    for (int i = 0; i < 32; i++) {
+        uint8_t chn = g_saved_channels[i];
+        if ((chn & 0x80u) == 0 && chn < ACHANNELS && (song.defaultpan[i] & 0x20u)) {
+            song._zchn[chn].apanpos = (uint8_t)(0xF0u | (song.defaultpan[i] & 0x0Fu));
+        }
+    }
+}
+
 int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, const uint8_t default_pan[32]) {
     if (!g_initialized || !g_module_loaded || !channels) return -1;
     lockMixer();
@@ -329,13 +342,7 @@ int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, 
     } else {
         memset(song.defaultpan, 0, 32);
     }
-    for (int i = 0; i < 32; i++) {
-        if (has_default_pan && default_pan && (default_pan[i] & 0x20u)) {
-            song._zchn[i].apanpos = (uint8_t)(0xF0u | (default_pan[i] & 0x0Fu));
-        } else {
-            song._zchn[i].apanpos = 0;
-        }
-    }
+    apply_default_pans_locked();
     if (audio.playing) updateregs();
     unlockMixer();
     return 0;
@@ -562,6 +569,7 @@ void st3_engine_play_at(int order, int row) {
     restore_order_if_looping_locked();
     apply_mute_mask_locked();
     if (zplaysong((int16_t)order)) {
+        apply_default_pans_locked();
         song.np_row = (int16_t)row;
         song.np_patoff = -1;
         audio.playing = true;
@@ -595,6 +603,7 @@ void st3_engine_play_pattern(int pattern, int row) {
     g_pattern_loop = true;
     apply_mute_mask_locked();
     if (zplaysong(0)) {
+        apply_default_pans_locked();
         song.np_row = (int16_t)row;
         song.np_patoff = -1;
         audio.playing = true;
@@ -650,6 +659,7 @@ void st3_engine_goto(int order, int row) {
         zgotosong((int16_t)order, (int16_t)row);
     } else {
         if (zplaysong((int16_t)order)) {
+            apply_default_pans_locked();
             song.np_row = (int16_t)row;
             song.np_patoff = -1;
         }
@@ -840,6 +850,7 @@ int st3_engine_render_wav(const char *out_path, int rate, int max_seconds) {
         set_error("zplaysong failed");
         return -1;
     }
+    apply_default_pans_locked();
 
     uint64_t total_frames = 0;
     uint64_t max_frames = (uint64_t)out_rate * (uint64_t)max_seconds;
