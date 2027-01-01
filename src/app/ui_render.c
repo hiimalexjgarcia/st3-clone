@@ -492,101 +492,182 @@ static unsigned char cell_display_char(char ch) {
     return (ch == '.') ? (unsigned char)UI_GLYPH_MDOT : (unsigned char)ch;
 }
 
+static void draw_pattern_slot_tab(SDL_Renderer *r, const st3_engine_state_t *st,
+                                  const st3_doc_t *doc, int cx, int ch) {
+    char line[32];
+    bool muted = (st->mute_mask & (1u << ch)) != 0;
+    snprintf(line, sizeof(line), " %02d: %-4s%c", ch + 1,
+             st3_doc_channel_label(doc ? doc->channels[ch] : 255u),
+             muted ? '*' : ' ');
+    ui_draw_text_n(r, cx + 1, 15, 10, muted ? PAL.panel_dim : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
+}
+
+static void draw_pattern_slot_cell(SDL_Renderer *r, const st3_doc_t *doc, const ui_t *ui,
+                                   int pat, int row, int y, int cx, int ch,
+                                   bool is_beat_minor, bool is_beat_major, SDL_Color row_bg) {
+    st3_cell_t *c = doc ? st3_doc_cell((st3_doc_t *)doc, pat, row, ch) : NULL;
+    char ct[16];
+    ui_cell_text(c, ct);
+    uint8_t warn = ui->mod_edit_mode ? ui_cell_mod_warn(c) : 0u;
+    bool active_cell = (row == ui->cur_row && ch == ui->cur_ch);
+    bool in_blk = ui_block_contains(ui, pat, row, ch);
+    SDL_Color cell_base_bg = active_cell ? PAL.cur_bg
+                           : in_blk      ? ((is_beat_minor || is_beat_major) ? PAL.blk_beat : PAL.blk_bg)
+                                         : row_bg;
+    for (int k = 0; k < 13; k++) {
+        bool active_field = false;
+        bool is_warn = false;
+        if (active_cell) {
+            if (ui->cur_field == 0) active_field = (k >= 0 && k <= 2);
+            else if (ui->cur_field == 1) active_field = (k >= 4 && k <= 5);
+            else if (ui->cur_field == 2) active_field = (k >= 7 && k <= 8);
+            else if (ui->cur_field == 3) active_field = (k == 10);
+            else if (ui->cur_field == 4) active_field = (k >= 11 && k <= 12);
+        }
+        if (k >= 0 && k <= 2) is_warn = (warn & UI_MOD_WARN_NOTE) != 0;
+        else if (k >= 4 && k <= 5) is_warn = (warn & UI_MOD_WARN_INS) != 0;
+        else if (k >= 7 && k <= 8) is_warn = (warn & UI_MOD_WARN_VOL) != 0;
+        else if (k >= 10 && k <= 12) is_warn = (warn & UI_MOD_WARN_CMD) != 0;
+
+        unsigned char glyph = (k == 10) ? (unsigned char)ct[k] : cell_display_char(ct[k]);
+        SDL_Color cfg = active_field ? PAL.field_fg
+                      : is_warn      ? PAL.err_fg
+                      : in_blk       ? PAL.well_white
+                                     : PAL.well_fg;
+        SDL_Color cbg = active_field ? PAL.field_bg : cell_base_bg;
+        ui_draw_char(r, cx + k, y, glyph, cfg, cbg);
+    }
+}
+
+static void draw_pattern_slot_footer(SDL_Renderer *r, const ui_t *ui, int cx, int ch) {
+    if (ch == ui->cur_ch) {
+        ui_draw_char(r, cx + 0, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, cx + 1, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        ui_draw_char(r, cx + 2, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        if (ui->edit_mask & UI_EDIT_MASK_INS) {
+            ui_draw_char(r, cx + 4, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+            ui_draw_char(r, cx + 5, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        }
+        if (ui->edit_mask & UI_EDIT_MASK_VOL) {
+            ui_draw_char(r, cx + 7, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+            ui_draw_char(r, cx + 8, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        }
+        if (ui->edit_mask & UI_EDIT_MASK_CMD) {
+            ui_draw_char(r, cx + 10, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+            ui_draw_char(r, cx + 11, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+            ui_draw_char(r, cx + 12, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+        }
+    }
+    if ((ui->poly_mask & (1u << ch)) != 0) {
+        ui_draw_char(r, cx + 3, 48, 'M', PAL.bevel_hi, PAL.panel);
+    }
+}
+
 static void draw_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, ui_t *ui) {
     char line[128];
     int pat = ui->cur_pat;
     if (doc && pat >= doc->pat_num) pat = doc->pat_num ? doc->pat_num - 1 : 0;
 
-    /* Compact non-overlapping hint on empty row 13 above the dotted title */
-    snprintf(line, sizeof(line), "Pat %02d/%02d Step:%d  Tab ch [/] pat Alt+B..A blk Alt+M/S/0 mute Ctrl+Ins/Del",
-             pat, doc && doc->pat_num ? doc->pat_num - 1 : 0, ui->edit_step);
+    ui_sync_pattern_scroll(ui);
+
+    char beat_buf[16];
+    if (ui->beat_rows > 0) snprintf(beat_buf, sizeof(beat_buf), "%d", ui->beat_rows);
+    else snprintf(beat_buf, sizeof(beat_buf), "off");
+    snprintf(line, sizeof(line), "Pat %02d/%02d Step:%d Beat:%s%s  , mask Alt+N poly Alt+T/R pin Ctrl+B",
+             pat, doc && doc->pat_num ? doc->pat_num - 1 : 0, ui->edit_step,
+             beat_buf, ui->mod_edit_mode ? " [MOD]" : "");
     ui_draw_text_n(r, 3, 13, 74, PAL.panel_dim, PAL.panel, line);
 
-    int ch_start = 0;
-    if (ui->cur_ch >= 5) ch_start = ui->cur_ch - 4;
+    int S = ui->stat_count;
+    if (S < 0) S = 0;
+    if (S > 4) S = 4;
+    int R = 5 - S;
+    int row_num_x = 2 + S * 14;
+    int right_x = 5 + S * 14;
 
-    /* 5 visible channels at cols 5, 19, 33, 47, 61 (width 13 each, dividers at 18, 32, 46, 60) */
-    for (int cidx = 0; cidx < 5; cidx++) {
-        int ch = ch_start + cidx;
-        int cx = 5 + cidx * 14;
-        if (ch >= 32) break;
-        bool muted = (st->mute_mask & (1u << ch)) != 0;
-        snprintf(line, sizeof(line), " %02d: %-4s%c   ", ch + 1,
-                 st3_doc_channel_label(doc ? doc->channels[ch] : 255u),
-                 muted ? '*' : ' ');
-        ui_draw_text_n(r, cx, 15, 13, muted ? PAL.panel_dim : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
+    /* Row 15 channel tabs (10 cols each, centered at cx+1) */
+    for (int i = 0; i < S; i++) {
+        int ch = ui->stat_ch[i];
+        if (ch >= 0 && ch < 32) {
+            draw_pattern_slot_tab(r, st, doc, 2 + i * 14, ch);
+        }
+    }
+    for (int j = 0; j < R; j++) {
+        int ch = ui->pat_left_ch + j;
+        if (ch >= 0 && ch < 32) {
+            draw_pattern_slot_tab(r, st, doc, right_x + j * 14, ch);
+        }
     }
 
-    ui_draw_well(r, 5, 16, 69, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    /* Wells for stationary left window (if S > 0) and scrollable right window */
+    if (S > 0) {
+        ui_draw_well(r, 2, 16, S * 14 - 1, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+        for (int i = 1; i < S; i++) {
+            ui_draw_channel_sep(r, 2 + i * 14 - 1, 16, 32, PAL.panel, PAL.well_bg);
+        }
+    }
+    ui_draw_well(r, right_x, 16, R * 14 - 1, 32, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+    for (int j = 1; j < R; j++) {
+        ui_draw_channel_sep(r, right_x + j * 14 - 1, 16, 32, PAL.panel, PAL.well_bg);
+    }
 
     if (ui->cur_row < ui->top_row) ui->top_row = ui->cur_row;
     if (ui->cur_row >= ui->top_row + 32) ui->top_row = ui->cur_row - 31;
     if (ui->top_row < 0) ui->top_row = 0;
     if (ui->top_row > 32) ui->top_row = 32;
 
+    int b_minor = ui->beat_rows;
+    int b_major = (b_minor > 0) ? (b_minor * 4) : 0;
+
     for (int i = 0; i < 32; i++) {
         int row = ui->top_row + i;
         if (row >= 64) break;
         int y = 16 + i;
         bool is_play_row = (st->playing && row == st->row && pat == st->pattern);
-        bool is_beat16 = (row % 16 == 0);
-        bool is_beat4 = (row % 4 == 0);
-        SDL_Color row_bg = is_play_row ? PAL.play_bg
-                         : is_beat16   ? PAL.beat16_bg
-                         : is_beat4    ? PAL.beat4_bg
-                                       : PAL.well_bg;
+        bool is_mark_row = (ui->mark_set && ui->mark_pat == pat && row == ui->mark_row);
+        bool is_beat_major = (b_major > 0) && (row % b_major == 0);
+        bool is_beat_minor = (b_minor > 0) && (row % b_minor == 0);
+        SDL_Color row_bg = is_play_row   ? PAL.play_bg
+                         : is_beat_major ? PAL.beat16_bg
+                         : is_beat_minor ? PAL.beat4_bg
+                                         : PAL.well_bg;
 
         char rb[16];
         snprintf(rb, sizeof(rb), "%02d", row);
         SDL_Color rfg = (row == ui->cur_row) ? PAL.bevel_hi : PAL.panel_fg;
-        ui_draw_text(r, 2, y, rfg, PAL.panel, rb);
-        if (is_play_row) {
-            ui_draw_char(r, 4, y, (unsigned char)UI_GLYPH_ARROW_R, PAL.panel_fg, PAL.panel);
+        ui_draw_text(r, row_num_x, y, rfg, PAL.panel, rb);
+        if (is_play_row || is_mark_row) {
+            ui_draw_char(r, 1, y, (unsigned char)UI_GLYPH_ARROW_R, PAL.panel_fg, PAL.panel);
         }
 
-        for (int cidx = 0; cidx < 5; cidx++) {
-            int ch = ch_start + cidx;
-            int cx = 5 + cidx * 14;
-            if (cidx > 0) {
-                ui_draw_char(r, cx - 1, y, (unsigned char)UI_GLYPH_VLINE, PAL.panel_dim, row_bg);
-            }
-            if (ch >= 32) {
+        for (int si = 0; si < S; si++) {
+            int cx = 2 + si * 14;
+            int ch = ui->stat_ch[si];
+            if (ch >= 0 && ch < 32) {
+                draw_pattern_slot_cell(r, doc, ui, pat, row, y, cx, ch, is_beat_minor, is_beat_major, row_bg);
+            } else {
                 ui_fill_cells(r, cx, y, 13, 1, row_bg);
-                continue;
             }
-            st3_cell_t *c = doc ? st3_doc_cell((st3_doc_t *)doc, pat, row, ch) : NULL;
-            char ct[16];
-            ui_cell_text(c, ct);
-            bool active_cell = (row == ui->cur_row && ch == ui->cur_ch);
-            bool in_blk = ui_block_contains(ui, pat, row, ch);
-            SDL_Color cell_base_bg = active_cell ? PAL.cur_bg
-                                   : in_blk      ? ((is_beat4 || is_beat16) ? PAL.blk_beat : PAL.blk_bg)
-                                                 : row_bg;
-            for (int k = 0; k < 13; k++) {
-                bool active_field = false;
-                if (active_cell) {
-                    if (ui->cur_field == 0) active_field = (k >= 0 && k <= 2);
-                    else if (ui->cur_field == 1) active_field = (k >= 4 && k <= 5);
-                    else if (ui->cur_field == 2) active_field = (k >= 7 && k <= 8);
-                    else if (ui->cur_field == 3) active_field = (k == 10);
-                    else if (ui->cur_field == 4) active_field = (k >= 11 && k <= 12);
-                }
-                SDL_Color cfg = active_field ? PAL.field_fg : (in_blk ? PAL.well_white : PAL.well_fg);
-                SDL_Color cbg = active_field ? PAL.field_bg : cell_base_bg;
-                ui_draw_char(r, cx + k, y, cell_display_char(ct[k]), cfg, cbg);
+        }
+        for (int sj = 0; sj < R; sj++) {
+            int cx = right_x + sj * 14;
+            int ch = ui->pat_left_ch + sj;
+            if (ch >= 0 && ch < 32) {
+                draw_pattern_slot_cell(r, doc, ui, pat, row, y, cx, ch, is_beat_minor, is_beat_major, row_bg);
+            } else {
+                ui_fill_cells(r, cx, y, 13, 1, row_bg);
             }
         }
     }
 
-    /* Row 48: ST3 edit-mask markers under the active channel */
-    int ac_idx = ui->cur_ch - ch_start;
-    if (ac_idx >= 0 && ac_idx < 5) {
-        int ax = 5 + ac_idx * 14;
-        ui_draw_char(r, ax + 0, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
-        ui_draw_char(r, ax + 1, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
-        ui_draw_char(r, ax + 2, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
-        ui_draw_char(r, ax + 4, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
-        ui_draw_char(r, ax + 5, 48, (unsigned char)UI_GLYPH_ARROW_U, PAL.bevel_hi, PAL.panel);
+    /* Row 48: live edit-mask markers and polychannel 'M' across all visible slots */
+    for (int i = 0; i < S; i++) {
+        int ch = ui->stat_ch[i];
+        if (ch >= 0 && ch < 32) draw_pattern_slot_footer(r, ui, 2 + i * 14, ch);
+    }
+    for (int j = 0; j < R; j++) {
+        int ch = ui->pat_left_ch + j;
+        if (ch >= 0 && ch < 32) draw_pattern_slot_footer(r, ui, right_x + j * 14, ch);
     }
 }
 
@@ -896,10 +977,10 @@ static void draw_help_page(SDL_Renderer *r) {
     ui_draw_text(r, 5, 28, PAL.well_fg, PAL.well_bg, "          Ctrl+Shift+N song name   Ctrl+P approx len   Ctrl+Q quit");
     ui_draw_text(r, 5, 30, PAL.well_fg, PAL.well_bg, "Edit    : Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo");
     ui_draw_text(r, 5, 32, PAL.well_fg, PAL.well_bg, "F1      : Enter open pat   Ins/Del order   S/s spd  T/t tmp  G/g gvol");
-    ui_draw_text(r, 5, 34, PAL.well_fg, PAL.well_bg, "F2      : QWERTY note (+aud)  . cut  A-Z cmd  [/] pat  Tab ch");
+    ui_draw_text(r, 5, 34, PAL.well_fg, PAL.well_bg, "F2      : QWERTY note (+aud)  . cut  A-Z cmd  [/] pat  Tab ch  , mask");
     ui_draw_text(r, 5, 35, PAL.well_fg, PAL.well_bg, "          F11/F12 oct  +/- step  Ctrl+Ins/Del pat  Alt+D clone");
-    ui_draw_text(r, 5, 36, PAL.well_fg, PAL.well_bg, "F2 blk  : Alt+B beg  E end  U unmark  C copy  O paste  P mix");
-    ui_draw_text(r, 5, 37, PAL.well_fg, PAL.well_bg, "          Alt+Z clr  Q/A +/-1 semi   Alt+M/F9 mute  S/F10 solo  0 all");
+    ui_draw_text(r, 5, 36, PAL.well_fg, PAL.well_bg, "          Alt+N poly  Alt+T/R pin  Ctrl+B/1-9/0 beat  F1 MOD warn");
+    ui_draw_text(r, 5, 37, PAL.well_fg, PAL.well_bg, "F2 blk  : Alt+B/E/U/C/O/P/Z/Q/A  Alt+M/F9 mute  S/F10 solo  0 all");
     ui_draw_text(r, 5, 39, PAL.well_fg, PAL.well_bg, "F3      : Enter name  Ins add  Del clr  Ctrl+Del del+remap");
     ui_draw_text(r, 5, 40, PAL.well_fg, PAL.well_bg, "          Ctrl+A AdLib  Ctrl+L F4 lib  T/Sh+T play/loop  . stop");
     ui_draw_text(r, 5, 42, PAL.well_fg, PAL.well_bg, "F4      : Up/Dn/Pg move  Enter open/load .wav/.smp  Bksp up  R refresh");
@@ -964,7 +1045,18 @@ static void draw_menu_overlay(SDL_Renderer *r, const ui_t *ui) {
 }
 
 static void draw_footer_and_overlays(SDL_Renderer *r, const ui_t *ui) {
-    if (ui->input_active) {
+    if (ui->input_active && ui->input_kind == 6) {
+        ui_draw_bevel_frame(r, 18, 27, 42, 8, PAL.menu_bg, PAL.bevel_hi, PAL.bevel_lo, false, 2);
+        ui_draw_text_n(r, 20, 28, 38, PAL.panel_fg, PAL.menu_bg, ui->input_prompt);
+        ui_draw_well(r, 20, 30, 38, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
+        char p[300];
+        snprintf(p, sizeof(p), "%s_", ui->input_buf);
+        ui_draw_text_n(r, 20, 30, 38, PAL.well_white, PAL.well_bg, p);
+        ui_draw_well(r, 23, 32, 13, 1, PAL.menu_bg, PAL.bevel_lo, PAL.bevel_hi);
+        ui_draw_text_n(r, 24, 32, 11, PAL.panel_fg, PAL.menu_bg, "[ OK (CR) ]");
+        ui_draw_well(r, 39, 32, 16, 1, PAL.menu_bg, PAL.bevel_lo, PAL.bevel_hi);
+        ui_draw_text_n(r, 40, 32, 14, PAL.panel_fg, PAL.menu_bg, "Cancel (ESC)");
+    } else if (ui->input_active) {
         char p[400];
         snprintf(p, sizeof(p), "%s: %s_", ui->input_prompt, ui->input_buf);
         ui_draw_well(r, 2, 47, 76, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);

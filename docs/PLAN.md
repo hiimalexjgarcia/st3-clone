@@ -111,7 +111,7 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 |---|---|---|
 | **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 4 presets, thin/bold), unified top header | Exact 13-color RGB (`0..63`) custom palette editor in `Shift+F9` + live `Chord` / `FreeMem` parity |
 | **F1 — Order List & Variables** | 32-row decimal orders, 32-ch mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + flags, inline `Song` box, `G`/`Enter` jump, live sync | Complete (Phase 7a) |
-| **F2 — Pattern Editor** | 5 ch × 32 rows, S3M channel labels (`01: L1`..), 13-char cells with `·` placeholders, beat shading (4/16), `▲▲▲ ▲▲` markers, mute marker `*` | Configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), live edit mask toggle & polychannel `M`, stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight |
+| **F2 — Pattern Editor** | 5 ch × 32 rows, S3M channel labels (`01: L1`..), 10-col tabs, solid dividers, `.00`/`^^.`, configurable beat shading (`Ctrl+1..9`/`Ctrl+0`/`Ctrl+B`), live edit mask (`,`) & polychannel (`Alt+N`/`M`), stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight | Complete (Phase 7b) |
 | **F2 — Editing & Area Commands** | Basic QWERTY notes, `.`, `A-Z`, `[/]`, 9 block ops, `Alt+M/S/0` mute/solo | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode, Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, `Ctrl+Enter`/`Ctrl+Bksp` pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` |
 | **F3 — Instrument List** | 30-row list well + right subwindow, `Ins`/`Del`/`Ctrl+Del`/`Ctrl+A`/`Ctrl+L`/`T`/`Shift+T`/`.` | 32-row list + interactive right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) save (`Alt+O`/`Alt+W`), sample tools (`Alt+M` maximize, `Alt+A` flip, `Alt+X`/`Alt+S` exchange/swap, `Alt+V` text view, cut at loop end, C4Spd `+ - * /`), full OPL2 FM bitfield editor |
 | **F4 — Instrument Library** | Full-page `.wav`/`.smp` POSIX/Win32 browser | Dual-pane ST3 library with `SCRS`/`SCRI` header inspection, `Alt+G` cd, `F3 -> Enter`/`F4` workflow (keeping direct `F4` as QoL) |
@@ -154,7 +154,7 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 #### Phase 7 — Screen-by-Screen UI Parity (`F1`, `F2`, `F3`, `F4`, `F9`, `Shift+F9`, `F10`, `Esc`)
 - [x] `F1` Order List & Variables: 32-row decimal orders, 32-channel mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + header flags, inline `Song` box, `G` jump-to-pattern, and live engine sync (plus S3M channel labels in `F2`).
-- [ ] `F2` Pattern Editor layout: 5-channel × 32-row grid, configurable beat shading (`Ctrl+1..9`/`Ctrl+B`), bottom edit mask & polychannel indicators, stationary channels (`Alt+T`/`Alt+R`), and `MOD edit mode` highlight.
+- [x] `F2` Pattern Editor layout: 5-channel × 32-row grid, configurable beat shading (`Ctrl+1..9`/`Ctrl+0`/`Ctrl+B`), bottom edit mask & polychannel `M` indicators, stationary channels (`Alt+T`/`Alt+R`), and `MOD edit mode` highlight.
 - [ ] `F3` Instrument List & `F4` Library: 32-row list + right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor, and dual-pane `F4` Library (`Alt+G`).
 - [ ] `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog (stopping playback per `WHATSNEW.321`).
 
@@ -186,6 +186,6 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 ## Immediate Next Implementation Steps
 
-1. Implement **Phase 7b** (`F2` Pattern Editor layout: configurable beat shading `Ctrl+1..9`/`Ctrl+B`, live edit mask & polychannel `M` indicators, stationary channels `Alt+T`/`Alt+R`, `MOD edit mode` red highlight).
-2. Progress through **Phases 7c–9** (`F3`/`F4`/`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
+1. Implement **Phase 7c** (`F3` Instrument List & `F4` Library: 32-row list + interactive right subwindow `Tab`, `T`/`TM` test columns, ST3 `.SMP`/`.S3I` load/save `Alt+O`/`Alt+W`, sample tools `Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`, full OPL2 FM bitfield editor, and dual-pane `F4` Library `Alt+G`).
+2. Progress through **Phases 7d–9** (`Shift+F9`/`F10`/`Esc` parity, full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
 3. Verify Linux/macOS/Windows GitHub Actions CI runs for `main` (pushed at `bee8e4b`).

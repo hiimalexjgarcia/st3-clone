@@ -445,11 +445,17 @@ static void load_module_path(const char *val, st3_doc_t *doc, ui_t *ui,
 
 static void handle_text_input(const SDL_Event *e, ui_t *ui) {
     if (!ui->input_active || ui->input_skip_text) return;
-    size_t max_len = (ui->input_kind == 2 || ui->input_kind == 3) ? 28u : (sizeof(ui->input_buf) - 1u);
+    size_t max_len = (ui->input_kind == 6) ? 2u
+                   : (ui->input_kind == 2 || ui->input_kind == 3) ? 28u
+                   : (sizeof(ui->input_buf) - 1u);
     size_t L = strlen(ui->input_buf);
     for (const char *p = e->text.text; *p && L < max_len; p++) {
         unsigned char ch = (unsigned char)*p;
-        if (ch >= 0x20 && ch <= 0x7E) ui->input_buf[L++] = (char)ch;
+        if (ui->input_kind == 6) {
+            if (ch >= '0' && ch <= '9') ui->input_buf[L++] = (char)ch;
+        } else if (ch >= 0x20 && ch <= 0x7E) {
+            ui->input_buf[L++] = (char)ch;
+        }
     }
     ui->input_buf[L] = '\0';
 }
@@ -485,6 +491,15 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
             load_module_path(val, doc, ui, module_path_buf, module_path_cap, module_path);
         } else if (kind == 5 && doc->data) {
             export_wav_path(doc, ui, val);
+        } else if (kind == 6) {
+            if (val[0] != '\0') {
+                int v = atoi(val);
+                if (v < 0) v = 0;
+                if (v > 64) v = 64;
+                ui->beat_rows = v;
+                if (v == 0) copy_str_trunc(ui->notice, sizeof(ui->notice), "Beat bars: off");
+                else snprintf(ui->notice, sizeof(ui->notice), "Beat bars: every %d / %d rows", v, v * 4);
+            }
         }
         return;
     }
@@ -725,11 +740,18 @@ static bool handle_pattern_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
     case SDLK_m: st3_engine_toggle_mute(ui->cur_ch); return true;
     case SDLK_s: st3_engine_solo_channel(ui->cur_ch); return true;
     case SDLK_0: st3_engine_clear_mutes(); return true;
-    case SDLK_n: {
-        int np = st3_doc_add_pattern(doc);
-        if (np >= 0) { ui->cur_pat = np; ui->cur_row = 0; ui->top_row = 0; ui->blk_active = false; reload_engine(doc); }
+    case SDLK_n:
+        ui->poly_mask ^= (1u << ui->cur_ch);
         return true;
-    }
+    case SDLK_t:
+        if (ui_toggle_stationary(ui) < 0) {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Max 4 stationary channels (Alt+R resets)");
+        }
+        return true;
+    case SDLK_r:
+        ui_reset_stationary(ui);
+        copy_str_trunc(ui->notice, sizeof(ui->notice), "Stationary channels reset");
+        return true;
     case SDLK_d: {
         int np = st3_doc_clone_pattern(doc, ui->cur_pat);
         if (np >= 0) { ui->cur_pat = np; ui->cur_row = 0; ui->top_row = 0; ui->blk_active = false; reload_engine(doc); }
@@ -1013,25 +1035,72 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
             handle_pattern_alt_key(k, doc, ui);
             return;
         }
+        if (ctrl && !alt) {
+            if (k == SDLK_b) {
+                prompt_open(ui, 6, 0, "Enter distance between dark edit bars:", "");
+                return;
+            }
+            if (k >= SDLK_1 && k <= SDLK_9) {
+                ui->beat_rows = (int)(k - SDLK_0);
+                snprintf(ui->notice, sizeof(ui->notice), "Beat bars: every %d / %d rows",
+                         ui->beat_rows, ui->beat_rows * 4);
+                return;
+            }
+            if (k == SDLK_0) {
+                ui->beat_rows = 0;
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Beat bars: off");
+                return;
+            }
+            return;
+        }
         if (ctrl || alt) return;
+        if (k == SDLK_COMMA) {
+            if (ui->cur_field == 1) ui->edit_mask ^= UI_EDIT_MASK_INS;
+            else if (ui->cur_field == 2) ui->edit_mask ^= UI_EDIT_MASK_VOL;
+            else if (ui->cur_field == 3 || ui->cur_field == 4) ui->edit_mask ^= UI_EDIT_MASK_CMD;
+            return;
+        }
         if (ui->cur_field == 0) {
             uint8_t nk = ui_note_key(k, ui->base_oct);
             if (nk != ST3DOC_NOTE_NONE) {
-                st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, ui->cur_ch);
+                int edit_ch = ui->cur_ch;
+                st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, edit_ch);
                 uint8_t aud_ins = (uint8_t)ui->cur_ins;
                 uint8_t aud_vol = ST3DOC_VOL_NONE;
                 if (c) {
                     bool changed = false;
                     uint8_t before_n = c->note;
                     if (before_n != nk) {
-                        ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, ui->cur_ch, 0, before_n, nk);
+                        ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, edit_ch, 0, before_n, nk);
                         c->note = nk;
                         changed = true;
                     }
-                    if (c->ins == 0 && ui->cur_ins >= 1 && ui->cur_ins <= doc->ins_num) {
-                        ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, ui->cur_ch, 1, 0, (uint8_t)ui->cur_ins);
+                    if ((ui->edit_mask & UI_EDIT_MASK_INS) &&
+                        ui->cur_ins >= 1 && ui->cur_ins <= doc->ins_num &&
+                        c->ins != (uint8_t)ui->cur_ins) {
+                        ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, edit_ch, 1, c->ins, (uint8_t)ui->cur_ins);
                         c->ins = (uint8_t)ui->cur_ins;
                         changed = true;
+                    }
+                    if ((ui->edit_mask & UI_EDIT_MASK_VOL) &&
+                        ui->last_vol != ST3DOC_VOL_NONE &&
+                        c->vol != ui->last_vol) {
+                        ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, edit_ch, 2, c->vol, ui->last_vol);
+                        c->vol = ui->last_vol;
+                        changed = true;
+                    }
+                    if ((ui->edit_mask & UI_EDIT_MASK_CMD) &&
+                        (ui->last_cmd != 0 || ui->last_info != 0)) {
+                        if (c->cmd != ui->last_cmd) {
+                            ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, edit_ch, 3, c->cmd, ui->last_cmd);
+                            c->cmd = ui->last_cmd;
+                            changed = true;
+                        }
+                        if (c->info != ui->last_info) {
+                            ui_undo_push_cell(ui, ui->cur_pat, ui->cur_row, edit_ch, 4, c->info, ui->last_info);
+                            c->info = ui->last_info;
+                            changed = true;
+                        }
                     }
                     if (c->ins) aud_ins = c->ins;
                     aud_vol = c->vol;
@@ -1041,9 +1110,19 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
                     }
                 }
                 if (aud_ins >= 1 && aud_ins <= doc->ins_num) {
-                    st3_engine_audition_note(ui->cur_ch, nk, aud_ins, aud_vol);
+                    st3_engine_audition_note(edit_ch, nk, aud_ins, aud_vol);
                 }
                 ui->cur_row = (ui->cur_row + ui->edit_step) % 64;
+                if ((ui->poly_mask & (1u << edit_ch)) != 0) {
+                    for (int step = 1; step < 32; step++) {
+                        int cand = (edit_ch + step) % 32;
+                        if ((ui->poly_mask & (1u << cand)) != 0) {
+                            ui->cur_ch = cand;
+                            ui_sync_pattern_scroll(ui);
+                            break;
+                        }
+                    }
+                }
             } else if (k == SDLK_PERIOD) {
                 st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, ui->cur_ch);
                 if (c) {
@@ -1069,15 +1148,19 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
                         doc->dirty = true;
                         sync_pattern(doc, ui->cur_pat);
                     }
+                    ui->last_cmd = cmd;
+                    ui->last_info = c->info;
                 }
                 ui->cur_field = 4;
                 ui->hex_high = true;
             }
         } else if (nib >= 0) {
             ui_edit_cell(doc, ui, nib, ui->hex_high);
-            if (ui->cur_field == 1) {
-                st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, ui->cur_ch);
-                if (c && c->ins >= 1 && c->ins <= doc->ins_num) ui->cur_ins = c->ins;
+            st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, ui->cur_row, ui->cur_ch);
+            if (c) {
+                if (ui->cur_field == 1 && c->ins >= 1 && c->ins <= doc->ins_num) ui->cur_ins = c->ins;
+                else if (ui->cur_field == 2) ui->last_vol = c->vol;
+                else if (ui->cur_field == 4) { ui->last_cmd = c->cmd; ui->last_info = c->info; }
             }
             ui->hex_high = !ui->hex_high;
             sync_pattern(doc, ui->cur_pat);
@@ -1158,7 +1241,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_PATTERN) {
             if (ctrl) { if (doc->data && ui->cur_pat > 0) ui->cur_pat--; }
             else if (ui->cur_field > 0) ui->cur_field--;
-            else if (ui->cur_ch > 0) { ui->cur_ch--; ui->cur_field = 4; }
+            else if (ui->cur_ch > 0) { ui->cur_ch--; ui->cur_field = 4; ui_sync_pattern_scroll(ui); }
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
             if (ui->ins_field > 0) ui->ins_field--;
@@ -1195,7 +1278,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_PATTERN) {
             if (ctrl) { if (doc->data && ui->cur_pat + 1 < doc->pat_num) ui->cur_pat++; }
             else if (ui->cur_field < 4) ui->cur_field++;
-            else if (ui->cur_ch < 31) { ui->cur_ch++; ui->cur_field = 0; }
+            else if (ui->cur_ch < 31) { ui->cur_ch++; ui->cur_field = 0; ui_sync_pattern_scroll(ui); }
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
             st3_ins_info_t info;
@@ -1281,6 +1364,10 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, -UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
+        } else if (ui->page == UI_PAGE_PATTERN) {
+            int step = (ui->beat_rows > 0) ? (ui->beat_rows * 4) : 16;
+            if (step > 64) step = 64;
+            ui->cur_row = ui->cur_row >= step ? ui->cur_row - step : 0;
         } else {
             ui->cur_row = ui->cur_row >= 16 ? ui->cur_row - 16 : 0;
         }
@@ -1302,6 +1389,10 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->cur_ins = ui->ins_row + 1;
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
+        } else if (ui->page == UI_PAGE_PATTERN) {
+            int step = (ui->beat_rows > 0) ? (ui->beat_rows * 4) : 16;
+            if (step > 64) step = 64;
+            ui->cur_row = ui->cur_row + step < 64 ? ui->cur_row + step : 63;
         } else {
             ui->cur_row = ui->cur_row + 16 < 64 ? ui->cur_row + 16 : 63;
         }
@@ -1340,6 +1431,7 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->f1_zone = (ui->f1_zone + (shift ? -1 : 1) + F1_ZONE_COUNT) % F1_ZONE_COUNT;
         } else {
             ui->cur_ch = (ui->cur_ch + (shift ? -1 : 1) + 32) % 32;
+            ui_sync_pattern_scroll(ui);
         }
         ui->hex_high = true;
         break;

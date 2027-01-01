@@ -25,6 +25,15 @@
 #define F1_ZONE_SONG     3
 #define F1_ZONE_COUNT    4
 
+#define UI_EDIT_MASK_INS 0x01u
+#define UI_EDIT_MASK_VOL 0x02u
+#define UI_EDIT_MASK_CMD 0x04u
+
+#define UI_MOD_WARN_NOTE 0x01u
+#define UI_MOD_WARN_INS  0x02u
+#define UI_MOD_WARN_VOL  0x04u
+#define UI_MOD_WARN_CMD  0x08u
+
 typedef struct {
     const char *name;
     const char *key;
@@ -44,6 +53,15 @@ typedef struct {
     int page;
     int cur_pat, cur_row, cur_ch, cur_field; /* F2: field 0=note 1=ins 2=vol 3=cmd 4=info */
     int top_row;
+    int pat_left_ch;
+    int beat_rows;
+    uint8_t edit_mask;
+    uint8_t last_vol;
+    uint8_t last_cmd;
+    uint8_t last_info;
+    uint32_t poly_mask;
+    int stat_count;
+    int stat_ch[4];
     int ord_row; /* F1 order list cursor */
     int f1_zone;
     int f1_ch_row;
@@ -78,7 +96,7 @@ typedef struct {
     bool input_skip_text;
     char input_buf[256];
     char input_prompt[64];
-    int input_kind; /* 1=saveas,2=songname,3=insname,4=load,5=exportwav */
+    int input_kind; /* 1=saveas,2=songname,3=insname,4=load,5=exportwav,6=beatrows */
     int input_ins;
     char notice[128];
     bool mark_set;
@@ -106,5 +124,9 @@ int ui_block_copy(const st3_doc_t *doc, ui_t *ui);
 int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only);
 int ui_block_clear(st3_doc_t *doc, ui_t *ui);
 int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones);
+void ui_sync_pattern_scroll(ui_t *ui);
+int ui_toggle_stationary(ui_t *ui);
+void ui_reset_stationary(ui_t *ui);
+uint8_t ui_cell_mod_warn(const st3_cell_t *c);
 
 #endif

@@ -63,11 +63,11 @@ static int test_cell_text(void) {
     };
 
     ui_cell_text(&c, out);
-    if (check(strcmp(out, "... .. .. ...") == 0 && strlen(out) == 13, "empty cell text")) return 1;
+    if (check(strcmp(out, "... .. .. .00") == 0 && strlen(out) == 13, "empty cell text")) return 1;
 
     c.note = ST3DOC_NOTE_CUT;
     ui_cell_text(&c, out);
-    if (check(strcmp(out, "^^^ .. .. ...") == 0 && strlen(out) == 13, "note cut text")) return 1;
+    if (check(strcmp(out, "^^. .. .. .00") == 0 && strlen(out) == 13, "note cut text")) return 1;
 
     c.note = 0x00; /* C-0 */
     c.ins = 1;
@@ -83,7 +83,7 @@ static int test_cell_text(void) {
     c.cmd = 0;
     c.info = 0;
     ui_cell_text(&c, out);
-    if (check(strcmp(out, "B-4 .. .. ...") == 0 && strlen(out) == 13, "B-4 text")) return 1;
+    if (check(strcmp(out, "B-4 .. .. .00") == 0 && strlen(out) == 13, "B-4 text")) return 1;
 
     return 0;
 }
@@ -482,6 +482,112 @@ cleanup:
     return rc;
 }
 
+static int test_pattern_layout_helpers(void) {
+    ui_t ui;
+    ui_init(&ui);
+    if (check(ui.beat_rows == 4 && ui.edit_mask == UI_EDIT_MASK_INS &&
+              ui.last_vol == ST3DOC_VOL_NONE && ui.stat_count == 0 && ui.poly_mask == 0,
+              "phase 7b ui_init defaults")) return 1;
+
+    /* Stationary channel toggle + scroll math for vis = 4, 3, 2, 1 */
+    ui.cur_ch = 0;
+    if (check(ui_toggle_stationary(&ui) == 1 && ui.stat_count == 1 && ui.stat_ch[0] == 0, "pin ch 0")) return 1;
+    ui.cur_ch = 5;
+    ui_sync_pattern_scroll(&ui);
+    if (check(ui.pat_left_ch == 2, "scroll vis=4 ch=5 -> left=2")) return 1;
+
+    ui.cur_ch = 1;
+    if (check(ui_toggle_stationary(&ui) == 1 && ui.stat_count == 2, "pin ch 1")) return 1;
+    ui.cur_ch = 6;
+    ui_sync_pattern_scroll(&ui);
+    if (check(ui.pat_left_ch == 4, "scroll vis=3 ch=6 -> left=4")) return 1;
+
+    ui.cur_ch = 2;
+    if (check(ui_toggle_stationary(&ui) == 1 && ui.stat_count == 3, "pin ch 2")) return 1;
+    ui.cur_ch = 7;
+    ui_sync_pattern_scroll(&ui);
+    if (check(ui.pat_left_ch == 6, "scroll vis=2 ch=7 -> left=6")) return 1;
+
+    ui.cur_ch = 3;
+    if (check(ui_toggle_stationary(&ui) == 1 && ui.stat_count == 4, "pin ch 3")) return 1;
+    ui.cur_ch = 8;
+    ui_sync_pattern_scroll(&ui);
+    if (check(ui.pat_left_ch == 8, "scroll vis=1 ch=8 -> left=8")) return 1;
+
+    /* 5th pin rejected */
+    ui.cur_ch = 4;
+    if (check(ui_toggle_stationary(&ui) == -1 && ui.stat_count == 4, "reject 5th stationary")) return 1;
+
+    /* Unpin middle preserves order [0, 2, 3] */
+    ui.cur_ch = 1;
+    if (check(ui_toggle_stationary(&ui) == 0 && ui.stat_count == 3 &&
+              ui.stat_ch[0] == 0 && ui.stat_ch[1] == 2 && ui.stat_ch[2] == 3,
+              "unpin ch 1 preserves order")) return 1;
+
+    /* Clamp left scroll at upper bound when ch=31 */
+    ui.cur_ch = 31;
+    ui_sync_pattern_scroll(&ui);
+    if (check(ui.pat_left_ch == 30, "scroll vis=2 ch=31 -> left=30")) return 1;
+
+    ui_reset_stationary(&ui);
+    if (check(ui.stat_count == 0 && ui.pat_left_ch == 27, "reset stationary vis=5 clamp")) return 1;
+
+    /* MOD edit mode per-subfield warning flags (matched against ST3.EXE) */
+    st3_cell_t c = {ST3DOC_NOTE_NONE, 0, ST3DOC_VOL_NONE, 0, 0};
+    if (check(ui_cell_mod_warn(&c) == 0, "empty mod warn 0")) return 1;
+
+    c.note = 0x20; /* C-2 */
+    if (check(ui_cell_mod_warn(&c) == UI_MOD_WARN_NOTE, "C-2 note warn")) return 1;
+    c.note = 0x2B; /* B-2 */
+    if (check(ui_cell_mod_warn(&c) == UI_MOD_WARN_NOTE, "B-2 note warn")) return 1;
+    c.note = 0x60; /* C-6 */
+    if (check(ui_cell_mod_warn(&c) == UI_MOD_WARN_NOTE, "C-6 note warn")) return 1;
+    c.note = 0x30; /* C-3 */
+    if (check(ui_cell_mod_warn(&c) == 0, "C-3 ok")) return 1;
+    c.note = 0x5B; /* B-5 */
+    if (check(ui_cell_mod_warn(&c) == 0, "B-5 ok")) return 1;
+    c.note = ST3DOC_NOTE_CUT; /* ^^. */
+    if (check(ui_cell_mod_warn(&c) == 0, "note cut ok")) return 1;
+
+    c.note = ST3DOC_NOTE_NONE;
+    c.ins = 31;
+    if (check(ui_cell_mod_warn(&c) == 0, "ins 31 ok")) return 1;
+    c.ins = 32;
+    if (check(ui_cell_mod_warn(&c) == UI_MOD_WARN_INS, "ins 32 warn")) return 1;
+
+    c.ins = 0;
+    c.vol = 32; c.cmd = 0;
+    if (check(ui_cell_mod_warn(&c) == 0, "vol alone ok")) return 1;
+    c.cmd = 1; c.info = 0x06; /* A06 + vol */
+    if (check(ui_cell_mod_warn(&c) == UI_MOD_WARN_VOL, "vol + cmd warn")) return 1;
+
+    c.vol = ST3DOC_VOL_NONE;
+    const struct { uint8_t cmd, info; uint8_t expect; const char *name; } cmds[] = {
+        {5,  0xE1, UI_MOD_WARN_CMD, "EE1 warn"},
+        {6,  0xE1, UI_MOD_WARN_CMD, "FE1 warn"},
+        {9,  0x22, UI_MOD_WARN_CMD, "I22 warn"},
+        {17, 0x13, UI_MOD_WARN_CMD, "Q13 warn"},
+        {20, 0x1F, UI_MOD_WARN_CMD, "T1F warn"},
+        {21, 0x44, UI_MOD_WARN_CMD, "U44 warn"},
+        {22, 0x40, UI_MOD_WARN_CMD, "V40 warn"},
+        {5,  0x10, 0, "E10 ok"},
+        {5,  0xF1, 0, "EF1 ok"},
+        {17, 0x03, 0, "Q03 ok"},
+        {20, 0x7D, 0, "T7D ok"},
+        {1,  0x06, 0, "A06 ok"},
+        {1,  0x20, 0, "A20 ok"},
+        {19, 0x88, 0, "S88 ok"},
+        {24, 0x80, 0, "X80 ok"},
+    };
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        c.cmd = cmds[i].cmd;
+        c.info = cmds[i].info;
+        if (check(ui_cell_mod_warn(&c) == cmds[i].expect, cmds[i].name)) return 1;
+    }
+
+    return 0;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
@@ -489,6 +595,7 @@ int main(void) {
     if (test_block_ops() != 0) return 1;
     if (test_browser() != 0) return 1;
     if (test_config() != 0) return 1;
+    if (test_pattern_layout_helpers() != 0) return 1;
     printf("ok\n");
     return 0;
 }

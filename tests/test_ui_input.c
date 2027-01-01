@@ -823,9 +823,121 @@ static int test_menu_save_export_and_setup(void) {
     return rc;
 }
 
+static int test_pattern_phase7b(void) {
+    harness_t h;
+    harness_init(&h);
+    st3_doc_init_adlib(&h.doc, 1, "Lead");
+    int rc = 0;
+
+    send_key(&h, SDLK_F2, KMOD_NONE);
+    h.ui.cur_ins = 1;
+    h.ui.cur_row = 0;
+    h.ui.cur_ch = 0;
+    h.ui.cur_field = 0;
+
+    /* Beat shading Ctrl+3 -> PageDown step 12, Ctrl+0 -> off, Ctrl+B modal */
+    send_key(&h, SDLK_3, KMOD_CTRL);
+    if (check(h.ui.beat_rows == 3, "Ctrl+3 sets beat_rows=3")) rc = 1;
+    send_key(&h, SDLK_PAGEDOWN, KMOD_NONE);
+    if (check(h.ui.cur_row == 12, "PageDown steps beat_rows*4 = 12")) rc = 1;
+    send_key(&h, SDLK_PAGEUP, KMOD_NONE);
+    if (check(h.ui.cur_row == 0, "PageUp steps back to 0")) rc = 1;
+    send_key(&h, SDLK_0, KMOD_CTRL);
+    if (check(h.ui.beat_rows == 0, "Ctrl+0 turns beat bars off")) rc = 1;
+    send_key(&h, SDLK_b, KMOD_CTRL);
+    if (check(h.ui.input_active && h.ui.input_kind == 6, "Ctrl+B opens beat modal")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, "a"); /* non-digit ignored */
+    if (check(h.ui.input_buf[0] == '\0', "Ctrl+B ignores non-digits")) rc = 1;
+    send_text(&h, "6");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(!h.ui.input_active && h.ui.beat_rows == 6, "Ctrl+B Enter sets beat_rows=6")) rc = 1;
+    send_key(&h, SDLK_b, KMOD_CTRL);
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(!h.ui.input_active && h.ui.beat_rows == 6, "Ctrl+B Esc preserves beat_rows=6")) rc = 1;
+
+    /* Edit mask toggle via ',' and last_vol/last_cmd/last_info auto-fill */
+    h.ui.cur_field = 1;
+    send_key(&h, SDLK_COMMA, KMOD_NONE);
+    if (check((h.ui.edit_mask & UI_EDIT_MASK_INS) == 0, "',' toggles INS mask off")) rc = 1;
+    h.ui.cur_field = 0;
+    send_key(&h, SDLK_z, KMOD_NONE);
+    if (check(st3_doc_cell(&h.doc, 0, 0, 0)->note == 0x40 &&
+              st3_doc_cell(&h.doc, 0, 0, 0)->ins == 0, "note with INS mask off leaves ins=0")) rc = 1;
+
+    /* Seed last_vol (0x24) and last_cmd/info (G08) via normal edits */
+    h.ui.cur_row = 2;
+    h.ui.cur_field = 2;
+    h.ui.hex_high = true;
+    send_key(&h, SDLK_2, KMOD_NONE);
+    send_key(&h, SDLK_4, KMOD_NONE);
+    send_key(&h, SDLK_COMMA, KMOD_NONE); /* VOL mask on */
+    h.ui.cur_field = 3;
+    send_key(&h, SDLK_g, KMOD_NONE);
+    send_key(&h, SDLK_0, KMOD_NONE);
+    send_key(&h, SDLK_8, KMOD_NONE);
+    send_key(&h, SDLK_COMMA, KMOD_NONE); /* CMD mask on */
+    h.ui.cur_field = 1;
+    send_key(&h, SDLK_COMMA, KMOD_NONE); /* INS mask back on */
+    if (check(h.ui.edit_mask == (UI_EDIT_MASK_INS | UI_EDIT_MASK_VOL | UI_EDIT_MASK_CMD) &&
+              h.ui.last_vol == 0x24 && h.ui.last_cmd == 7 && h.ui.last_info == 0x08,
+              "edit mask INS|VOL|CMD and remembered values")) rc = 1;
+
+    h.ui.cur_row = 4;
+    h.ui.cur_field = 0;
+    send_key(&h, SDLK_x, KMOD_NONE); /* D-4 */
+    st3_cell_t *cf = st3_doc_cell(&h.doc, 0, 4, 0);
+    if (check(cf->note == 0x42 && cf->ins == 1 && cf->vol == 0x24 &&
+              cf->cmd == 7 && cf->info == 0x08,
+              "note fills INS|VOL|CMD from edit mask")) rc = 1;
+
+    /* Polychannel Alt+N on ch 0 and ch 2 */
+    h.ui.cur_ch = 0;
+    send_key(&h, SDLK_n, KMOD_ALT);
+    h.ui.cur_ch = 2;
+    send_key(&h, SDLK_n, KMOD_ALT);
+    if (check(h.ui.poly_mask == ((1u << 0) | (1u << 2)), "Alt+N sets poly_mask ch 0 & 2")) rc = 1;
+    h.ui.cur_ch = 0;
+    h.ui.cur_row = 6;
+    h.ui.cur_field = 0;
+    send_key(&h, SDLK_z, KMOD_NONE);
+    if (check(st3_doc_cell(&h.doc, 0, 6, 0)->note == 0x40 &&
+              g_mock.last_aud_ch == 0 && h.ui.cur_row == 7 && h.ui.cur_ch == 2,
+              "polychannel jumps ch 0 -> ch 2 and auditions ch 0")) rc = 1;
+    send_key(&h, SDLK_c, KMOD_NONE);
+    if (check(st3_doc_cell(&h.doc, 0, 7, 2)->note == 0x44 &&
+              g_mock.last_aud_ch == 2 && h.ui.cur_row == 8 && h.ui.cur_ch == 0,
+              "polychannel wraps ch 2 -> ch 0")) rc = 1;
+
+    /* Stationary channels Alt+T / Alt+R */
+    h.ui.cur_ch = 0;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    h.ui.cur_ch = 1;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    h.ui.cur_ch = 2;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    h.ui.cur_ch = 3;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    h.ui.cur_ch = 5;
+    ui_sync_pattern_scroll(&h.ui);
+    if (check(h.ui.stat_count == 4 && h.ui.pat_left_ch == 5, "Alt+T pins 4 channels and scrolls")) rc = 1;
+    h.ui.cur_ch = 4;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    if (check(h.ui.stat_count == 4 && h.ui.notice[0] != '\0', "5th Alt+T sets notice")) rc = 1;
+    h.ui.cur_ch = 1;
+    send_key(&h, SDLK_t, KMOD_ALT);
+    if (check(h.ui.stat_count == 3 && h.ui.stat_ch[1] == 2, "Alt+T toggles existing pin off")) rc = 1;
+    send_key(&h, SDLK_r, KMOD_ALT);
+    if (check(h.ui.stat_count == 0, "Alt+R resets stationary channels")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
 int main(void) {
     if (test_global_playback_and_nav() != 0) return 1;
     if (test_pattern_editing_and_guards() != 0) return 1;
+    if (test_pattern_phase7b() != 0) return 1;
     if (test_orders_globals_and_prompt() != 0) return 1;
     if (test_instruments_and_library() != 0) return 1;
     if (test_menu_save_export_and_setup() != 0) return 1;

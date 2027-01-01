@@ -25,6 +25,9 @@ void ui_init(ui_t *ui) {
     ui->cur_ins = 1;
     ui->base_oct = 4;
     ui->edit_step = 1;
+    ui->beat_rows = 4;
+    ui->edit_mask = UI_EDIT_MASK_INS;
+    ui->last_vol = ST3DOC_VOL_NONE;
     ui->hex_high = true;
 }
 
@@ -34,6 +37,12 @@ void ui_reset_for_module(ui_t *ui) {
     ui->cur_ch = 0;
     ui->cur_field = 0;
     ui->top_row = 0;
+    ui->pat_left_ch = 0;
+    ui->stat_count = 0;
+    ui->poly_mask = 0;
+    ui->last_vol = ST3DOC_VOL_NONE;
+    ui->last_cmd = 0;
+    ui->last_info = 0;
     ui->ord_row = 0;
     ui->f1_zone = F1_ZONE_ORDERS;
     ui->f1_ch_row = 0;
@@ -92,6 +101,7 @@ int ui_apply_undo(st3_doc_t *doc, ui_t *ui, bool redo) {
         ui->cur_row = u->b;
         ui->cur_ch = u->c;
         ui->cur_field = u->d;
+        ui_sync_pattern_scroll(ui);
     } else if (u->kind == U_ORDER) {
         if (u->a >= 0 && u->a < doc->ord_num) {
             doc->orders[u->a] = (uint8_t)val;
@@ -114,7 +124,7 @@ void ui_cell_text(const st3_cell_t *c, char out[14]) {
     if (!c || c->note == ST3DOC_NOTE_NONE) {
         out[0] = '.'; out[1] = '.'; out[2] = '.';
     } else if (c->note == ST3DOC_NOTE_CUT) {
-        out[0] = '^'; out[1] = '^'; out[2] = '^';
+        out[0] = '^'; out[1] = '^'; out[2] = '.';
     } else {
         int sem = (c->note & 0xF);
         int oct = (c->note >> 4);
@@ -138,7 +148,7 @@ void ui_cell_text(const st3_cell_t *c, char out[14]) {
         out[10] = cc;
         snprintf(out + 11, 3, "%02X", c->info);
     } else {
-        out[10] = '.'; out[11] = '.'; out[12] = '.';
+        out[10] = '.'; out[11] = '0'; out[12] = '0';
     }
     out[13] = 0;
 }
@@ -373,4 +383,62 @@ int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones) {
     }
     if (changed > 0) doc->dirty = true;
     return changed;
+}
+
+void ui_sync_pattern_scroll(ui_t *ui) {
+    if (!ui) return;
+    int vis = 5 - ui->stat_count;
+    if (vis < 1) vis = 1;
+    if (vis > 5) vis = 5;
+    if (ui->cur_ch < ui->pat_left_ch) ui->pat_left_ch = ui->cur_ch;
+    if (ui->cur_ch >= ui->pat_left_ch + vis) ui->pat_left_ch = ui->cur_ch - vis + 1;
+    if (ui->pat_left_ch < 0) ui->pat_left_ch = 0;
+    if (ui->pat_left_ch > 32 - vis) ui->pat_left_ch = 32 - vis;
+}
+
+int ui_toggle_stationary(ui_t *ui) {
+    if (!ui) return -1;
+    for (int i = 0; i < ui->stat_count; i++) {
+        if (ui->stat_ch[i] == ui->cur_ch) {
+            for (int j = i; j + 1 < ui->stat_count; j++) {
+                ui->stat_ch[j] = ui->stat_ch[j + 1];
+            }
+            ui->stat_count--;
+            ui_sync_pattern_scroll(ui);
+            return 0;
+        }
+    }
+    if (ui->stat_count >= 4) return -1;
+    ui->stat_ch[ui->stat_count++] = ui->cur_ch;
+    ui_sync_pattern_scroll(ui);
+    return 1;
+}
+
+void ui_reset_stationary(ui_t *ui) {
+    if (!ui) return;
+    ui->stat_count = 0;
+    ui_sync_pattern_scroll(ui);
+}
+
+uint8_t ui_cell_mod_warn(const st3_cell_t *c) {
+    if (!c) return 0u;
+    uint8_t warn = 0u;
+    if (c->note != ST3DOC_NOTE_NONE && c->note != ST3DOC_NOTE_CUT) {
+        uint8_t oct = (uint8_t)(c->note >> 4);
+        uint8_t sem = (uint8_t)(c->note & 0x0Fu);
+        if (oct < 3u || oct > 5u || sem > 11u) warn |= UI_MOD_WARN_NOTE;
+    }
+    if (c->ins > 31u) warn |= UI_MOD_WARN_INS;
+    if (c->vol != ST3DOC_VOL_NONE && c->cmd != 0u) warn |= UI_MOD_WARN_VOL;
+    if (c->cmd != 0u) {
+        if (((c->cmd == 5u || c->cmd == 6u) && ((c->info & 0xF0u) == 0xE0u)) ||
+            (c->cmd == 9u) ||
+            (c->cmd == 17u && ((c->info & 0xF0u) != 0u)) ||
+            (c->cmd == 20u && c->info < 0x20u) ||
+            (c->cmd == 21u) ||
+            (c->cmd == 22u)) {
+            warn |= UI_MOD_WARN_CMD;
+        }
+    }
+    return warn;
 }

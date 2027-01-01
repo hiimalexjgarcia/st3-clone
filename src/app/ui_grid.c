@@ -302,3 +302,16 @@ void ui_draw_dotted_title(SDL_Renderer *r, int row, int col_start, int col_end,
     if (start < col_start) start = col_start;
     ui_draw_text_n(r, start, row, col_end - start, title_fg, bg, title);
 }
+
+void ui_draw_channel_sep(SDL_Renderer *r, int col, int row, int rows, SDL_Color bar, SDL_Color bg) {
+    if (col < 0 || col >= UI_COLS || rows <= 0) return;
+    int x = col * UI_CW;
+    int y = row * UI_CH;
+    int h = rows * UI_CH;
+    SDL_Rect bg_rc = {x, y, UI_CW, h};
+    SDL_SetRenderDrawColor(r, bg.r, bg.g, bg.b, 255);
+    SDL_RenderFillRect(r, &bg_rc);
+    SDL_Rect bar_rc = {x + 2, y, 4, h};
+    SDL_SetRenderDrawColor(r, bar.r, bar.g, bar.b, 255);
+    SDL_RenderFillRect(r, &bar_rc);
+}

@@ -51,5 +51,6 @@ void ui_draw_well(SDL_Renderer *r, int col, int row, int cols, int rows,
                   SDL_Color well_bg, SDL_Color light, SDL_Color dark);
 void ui_draw_dotted_title(SDL_Renderer *r, int row, int col_start, int col_end,
                           SDL_Color line_fg, SDL_Color title_fg, SDL_Color bg, const char *title);
+void ui_draw_channel_sep(SDL_Renderer *r, int col, int row, int rows, SDL_Color bar, SDL_Color bg);
 
 #endif
