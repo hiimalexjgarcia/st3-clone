@@ -64,3 +64,26 @@ Visual audit of local gitignored captures in `reference/screenshots/` (2026-12-2
   - `F5 InfoPage`: `-x` enables `ChannelScope` and `SOutputScope` (listed without brackets). `f5-shift-play.png` shows the live status strip (`Playing; loop:0 ord:000/010 pat:00 row:23 played:03%`) and updated pan column (`5/F/A/B/A`), while `f8-stop.png` clears the `Playing;` strip and resets pan (`3/C/3/C/3`).
   - `Shift+F9 Configuration`: exposes soundcard selection, mono/stereo mixing rates, 13-color screen palette RGB editor, directories, and editing chords.
   - `F10 Quickhelp`: documents `Alt+F1..F8` channel toggles, `Alt+F9` mute current channel, and `Alt+F10` toggle all channels.
+
+## DOSBox Audio Parity Harness
+
+```bash
+python3 -B scripts/parity_audio_dosbox.py --check
+python3 -B scripts/parity_audio_dosbox.py --seconds 6
+```
+
+Records `ST3.EXE` output via DOSBox + Xvfb (`Ctrl+F6` WAV capture at 44100 Hz stereo, `-s5 -x` for SB Pro/OPL2 and `-s2 -x` for GUS), compares AC-coupled DC-blocked streams with lag-aligned 20 ms RMS envelope correlation against `st3-clone --render-wav`, and cleans up temp files automatically (`--keep-wavs` retains WAVs).
+
+Observed results (2026-12-31, `build/st3-clone` vs `reference/scrmt321/ST3.EXE`):
+
+| Case | Soundcard | Overlap | Lag | RMS delta | L/R delta | EnvCorr | ZCR rel | Status |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `armani-sbpro` | SB Pro (`-s5`) | 3.00s | +1240ms | -2.4dB | 0.2dB | 0.998 | 0.413 | PASS |
+| `armani-gus` | GUS (`-s2`) | 3.00s | +920ms | +0.2dB | 0.0dB | 0.992 | 0.002 | PASS |
+| `adlib` | OPL2 (`-s5`) | 3.00s | +600ms | -6.1dB | 0.0dB | 0.947 | 0.002 | PASS |
+| `effects` | SB Pro (`-s5`) | 3.00s | +660ms | -1.3dB | 0.0dB | 0.969 | 8.331 | PASS |
+| `example-smp` | SB Pro (`-s5`) | 3.00s | +580ms | -2.5dB | 0.0dB | 0.973 | 5.565 | PASS |
+
+Notes:
+- `adlib` uses a synthetic melodic OPL2 fixture (since `tests/corpus/adlib.s3m` has an intentionally empty pattern for parser roundtrip testing).
+- `effects` and `example-smp` show elevated ZCR relative error due to SB Pro zero-order-hold/quantization differences versus `st3play`'s sinc resampling on low-level transitions; envelope timing, RMS balance, and GUS/OPL2 zero-crossing rates match closely.

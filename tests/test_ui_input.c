@@ -431,11 +431,17 @@ static int test_global_playback_and_nav(void) {
     if (check(g_mock.pause_calls == 1, "Space toggle_pause")) rc = 1;
 
     h.ui.page = UI_PAGE_INFO;
+    h.doc.ord_num = 5;
+    for (int i = 0; i < 5; i++) h.doc.orders[i] = 0;
     g_mock.state.order = 2;
     send_key(&h, SDLK_RIGHT, KMOD_NONE);
-    if (check(g_mock.goto_calls == 1 && g_mock.last_goto_order == 3, "Info Right seeks +1")) rc = 1;
+    if (check(h.ui.info_ch_scroll == 1, "Info Right scrolls channel +1")) rc = 1;
     send_key(&h, SDLK_LEFT, KMOD_NONE);
-    if (check(g_mock.goto_calls == 2 && g_mock.last_goto_order == 2, "Info Left seeks -1")) rc = 1;
+    if (check(h.ui.info_ch_scroll == 0, "Info Left scrolls channel -1")) rc = 1;
+    send_key(&h, SDLK_KP_PLUS, KMOD_NONE);
+    if (check(g_mock.goto_calls == 1 && g_mock.last_goto_order == 3, "Info + seeks order +1")) rc = 1;
+    send_key(&h, SDLK_KP_MINUS, KMOD_NONE);
+    if (check(g_mock.goto_calls == 2 && g_mock.last_goto_order == 2, "Info - seeks order -1")) rc = 1;
     send_key(&h, SDLK_HOME, KMOD_NONE);
     if (check(g_mock.goto_calls == 3 && g_mock.last_goto_order == 0, "Info Home seeks 0")) rc = 1;
 
@@ -1456,6 +1462,80 @@ static int test_phase8_pattern_bindings(void) {
     return rc;
 }
 
+static int test_phase9_infopage_bindings(void) {
+    harness_t h;
+    harness_init(&h);
+    int rc = 0;
+
+    /* Global Ctrl+T cycles Track-5 -> Track-8 -> Track-18 -> Track-5 from F2 */
+    h.ui.page = UI_PAGE_PATTERN;
+    h.ui.info_bottom_mode = UI_INFO_BOTTOM_NONE;
+    send_key(&h, SDLK_t, KMOD_CTRL);
+    if (check(h.ui.info_bottom_mode == UI_INFO_BOTTOM_TRACK5, "Ctrl+T from F2 -> Track-5")) rc = 1;
+    send_key(&h, SDLK_t, KMOD_CTRL);
+    if (check(h.ui.info_bottom_mode == UI_INFO_BOTTOM_TRACK8, "2x Ctrl+T -> Track-8")) rc = 1;
+    send_key(&h, SDLK_t, KMOD_CTRL);
+    if (check(h.ui.info_bottom_mode == UI_INFO_BOTTOM_TRACK18, "3x Ctrl+T -> Track-18")) rc = 1;
+    send_key(&h, SDLK_t, KMOD_CTRL);
+    if (check(h.ui.info_bottom_mode == UI_INFO_BOTTOM_TRACK5, "4x Ctrl+T -> Track-5")) rc = 1;
+
+    /* Switch to F5 InfoPage */
+    send_key(&h, SDLK_F5, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_INFO, "F5 enters InfoPage")) rc = 1;
+
+    /* 4/8/6 presets and Up/Down clamping [4,16] */
+    send_key(&h, SDLK_4, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 4, "4 sets EQ=4")) rc = 1;
+    send_key(&h, SDLK_UP, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 4, "Up clamps EQ at 4")) rc = 1;
+    send_key(&h, SDLK_6, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 16, "6 sets EQ=16")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 16, "Down clamps EQ at 16")) rc = 1;
+    send_key(&h, SDLK_8, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 8, "8 sets EQ=8")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 9, "Down increments EQ to 9")) rc = 1;
+    send_key(&h, SDLK_UP, KMOD_NONE);
+    if (check(h.ui.info_eq_channels == 8, "Up decrements EQ to 8")) rc = 1;
+
+    /* PgUp/PgDn clamping [0, UI_INFO_BOTTOM_COUNT-1] */
+    h.ui.info_bottom_mode = 0;
+    send_key(&h, SDLK_PAGEUP, KMOD_NONE);
+    if (check(h.ui.info_bottom_mode == 0, "PgUp clamps mode at 0")) rc = 1;
+    for (int i = 0; i < 12; i++) send_key(&h, SDLK_PAGEDOWN, KMOD_NONE);
+    if (check(h.ui.info_bottom_mode == UI_INFO_BOTTOM_COUNT - 1, "PgDn clamps mode at Values")) rc = 1;
+
+    /* Left/Right channel scroll clamping [0, 31] */
+    h.ui.info_ch_scroll = 0;
+    send_key(&h, SDLK_LEFT, KMOD_NONE);
+    if (check(h.ui.info_ch_scroll == 0, "Left clamps ch_scroll at 0")) rc = 1;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE);
+    if (check(h.ui.info_ch_scroll == 1, "Right increments ch_scroll")) rc = 1;
+
+    /* +/- order seek respects active orders */
+    h.doc.ord_num = 3;
+    h.doc.orders[0] = 0; h.doc.orders[1] = 0; h.doc.orders[2] = 0;
+    g_mock.state.order = 0;
+    g_mock.goto_calls = 0;
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    if (check(g_mock.goto_calls == 1 && g_mock.last_goto_order == 1, "+ seeks order +1")) rc = 1;
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    if (check(g_mock.goto_calls == 2 && g_mock.last_goto_order == 0, "- seeks order -1")) rc = 1;
+    send_key(&h, SDLK_HOME, KMOD_NONE);
+    if (check(g_mock.goto_calls == 3 && g_mock.last_goto_order == 0, "Home restarts order 0")) rc = 1;
+
+    /* Alt+S toggles stereo bit and live-patches header opts */
+    uint8_t mv_before = h.doc.master_vol;
+    int hdr_calls = g_mock.patch_hdr_calls;
+    send_key(&h, SDLK_s, KMOD_ALT);
+    if (check(h.doc.master_vol == (uint8_t)(mv_before ^ 0x80u) &&
+              g_mock.patch_hdr_calls == hdr_calls + 1, "Alt+S toggles stereo and patches header")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
 int main(void) {
     if (test_global_playback_and_nav() != 0) return 1;
     if (test_pattern_editing_and_guards() != 0) return 1;
@@ -1465,6 +1545,7 @@ int main(void) {
     if (test_menu_save_export_and_setup() != 0) return 1;
     if (test_phase7d_setup_help_menu_and_confirms() != 0) return 1;
     if (test_phase8_pattern_bindings() != 0) return 1;
+    if (test_phase9_infopage_bindings() != 0) return 1;
     printf("ok\n");
     return 0;
 }

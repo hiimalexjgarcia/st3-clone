@@ -1015,6 +1015,12 @@ static bool handle_global_ctrl_key(SDL_Keycode k, bool shift, st3_doc_t *doc, ui
         open_approx_length(doc, ui);
         return true;
     }
+    if (k == SDLK_t && !shift) {
+        if (ui->info_bottom_mode == UI_INFO_BOTTOM_TRACK5) ui->info_bottom_mode = UI_INFO_BOTTOM_TRACK8;
+        else if (ui->info_bottom_mode == UI_INFO_BOTTOM_TRACK8) ui->info_bottom_mode = UI_INFO_BOTTOM_TRACK18;
+        else ui->info_bottom_mode = UI_INFO_BOTTOM_TRACK5;
+        return true;
+    }
     if (shift && k == SDLK_s) {
         if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path);
         return true;
@@ -1450,6 +1456,25 @@ static bool handle_pattern_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
 }
 
 static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int nib, st3_doc_t *doc, ui_t *ui) {
+    if (ui->page == UI_PAGE_INFO) {
+        if (alt && !ctrl && k == SDLK_s) {
+            if (doc && doc->data) {
+                doc->master_vol ^= 0x80u;
+                doc->dirty = true;
+                st3_doc_set_header(doc);
+                sync_header_opts(doc);
+                copy_str_trunc(ui->notice, sizeof(ui->notice),
+                               (doc->master_vol & 0x80u) ? "Stereo: on" : "Stereo: off");
+            }
+            return;
+        }
+        if (!ctrl && !alt && !shift) {
+            if (k == SDLK_4) { ui->info_eq_channels = 4; return; }
+            if (k == SDLK_8) { ui->info_eq_channels = 8; return; }
+            if (k == SDLK_6) { ui->info_eq_channels = 16; return; }
+        }
+        return;
+    }
     if (ui->page == UI_PAGE_SETUP && !alt && !ctrl) {
         if (k == SDLK_s) {
             if (!ui->cfg_path[0]) st3_config_default_path(ui->cfg_path, sizeof(ui->cfg_path));
@@ -2311,6 +2336,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             }
         } else if (ui->page == UI_PAGE_HELP) {
             ui->help_page = (ui->help_page + UI_HELP_COUNT - 1) % UI_HELP_COUNT;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_ch_scroll > 0) ui->info_ch_scroll--;
         } else {
             st3_engine_state_t t;
             st3_engine_get_state(&t);
@@ -2373,6 +2400,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             }
         } else if (ui->page == UI_PAGE_HELP) {
             ui->help_page = (ui->help_page + 1) % UI_HELP_COUNT;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_ch_scroll < 31) ui->info_ch_scroll++;
         } else {
             st3_engine_state_t t;
             st3_engine_get_state(&t);
@@ -2461,6 +2490,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_PATTERN) {
             int step = (ui->edit_step > 0) ? ui->edit_step : 1;
             ui->cur_row = (ui->cur_row >= step) ? (ui->cur_row - step) : 0;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_eq_channels > 4) ui->info_eq_channels--;
         } else if (ui->cur_row > 0) {
             ui->cur_row--;
         }
@@ -2509,6 +2540,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_PATTERN) {
             int step = (ui->edit_step > 0) ? ui->edit_step : 1;
             ui->cur_row = (ui->cur_row + step < 64) ? (ui->cur_row + step) : 63;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_eq_channels < 16) ui->info_eq_channels++;
         } else if (ui->cur_row < 63) {
             ui->cur_row++;
         }
@@ -2535,6 +2568,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->cur_row = ui->cur_row >= step ? ui->cur_row - step : 0;
         } else if (ui->page == UI_PAGE_HELP) {
             ui->help_page = (ui->help_page + UI_HELP_COUNT - 1) % UI_HELP_COUNT;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_bottom_mode > 0) ui->info_bottom_mode--;
         } else {
             ui->cur_row = ui->cur_row >= 16 ? ui->cur_row - 16 : 0;
         }
@@ -2570,6 +2605,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ui->cur_row = ui->cur_row + step < 64 ? ui->cur_row + step : 63;
         } else if (ui->page == UI_PAGE_HELP) {
             ui->help_page = (ui->help_page + 1) % UI_HELP_COUNT;
+        } else if (ui->page == UI_PAGE_INFO) {
+            if (ui->info_bottom_mode + 1 < UI_INFO_BOTTOM_COUNT) ui->info_bottom_mode++;
         } else {
             ui->cur_row = ui->cur_row + 16 < 64 ? ui->cur_row + 16 : 63;
         }
@@ -2677,6 +2714,22 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         if (ui->page == UI_PAGE_ORDERS) adjust_f1_value(doc, ui, 1);
         else if (ui->page == UI_PAGE_INSTRUMENTS) adjust_instrument_param(doc, ui, 1, shift);
         else if (ui->page == UI_PAGE_PATTERN) switch_pattern_rel(doc, ui, shift ? 4 : 1);
+        else if (ui->page == UI_PAGE_INFO) {
+            st3_engine_state_t t;
+            st3_engine_get_state(&t);
+            int maxo = 0;
+            if (doc && doc->data) {
+                for (int i = 0; i < doc->ord_num; i++) {
+                    if (doc->orders[i] == 255u) break;
+                    maxo++;
+                }
+                if (maxo == 0) maxo = doc->ord_num;
+            }
+            int next_ord = t.order + 1;
+            if (maxo > 0 && next_ord >= maxo) next_ord = maxo - 1;
+            if (next_ord < 0) next_ord = 0;
+            st3_engine_goto(next_ord, 0);
+        }
         else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_COLORS) {
             int row = ui->setup_color_row;
             for (int c = 0; c < 3; c++) {
@@ -2702,6 +2755,11 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         if (ui->page == UI_PAGE_ORDERS) adjust_f1_value(doc, ui, -1);
         else if (ui->page == UI_PAGE_INSTRUMENTS) adjust_instrument_param(doc, ui, -1, shift);
         else if (ui->page == UI_PAGE_PATTERN) switch_pattern_rel(doc, ui, shift ? -4 : -1);
+        else if (ui->page == UI_PAGE_INFO) {
+            st3_engine_state_t t;
+            st3_engine_get_state(&t);
+            st3_engine_goto(t.order > 0 ? t.order - 1 : 0, 0);
+        }
         else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_COLORS) {
             int row = ui->setup_color_row;
             for (int c = 0; c < 3; c++) {

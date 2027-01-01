@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "dig.h"
+#include "engine/st3_engine.h"
 #include "st3_mixer_hooks.h"
 
 bool renderToWavFlag = false;
@@ -23,6 +24,7 @@ static void SDLCALL st3_sdl_audio_cb(void *userdata, Uint8 *stream, int len) {
     while (frames > 0) {
         int chunk = frames < cap ? frames : cap;
         musmixer(out, chunk);
+        st3_engine_record_output(out, chunk);
         out += chunk * 2;
         frames -= chunk;
     }

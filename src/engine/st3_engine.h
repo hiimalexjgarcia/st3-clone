@@ -5,6 +5,53 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ST3_SCOPE_SAMPLES 128
+
+typedef struct st3_engine_ch_info {
+    bool active;
+    bool muted;
+    bool is_adlib;
+    uint8_t ch_type;
+    uint8_t hw;
+    uint8_t ins;
+    uint8_t note;
+    uint8_t vol;
+    uint8_t m_vol;
+    uint8_t pan;
+    uint8_t vu;
+    uint8_t cmd;
+    uint8_t info;
+    uint8_t speed_chg;
+    uint16_t period;
+    uint16_t org_period;
+    uint32_t speed;
+    uint32_t hz;
+    uint32_t pos;
+    uint32_t pos_low;
+    uint32_t end;
+    uint32_t loop;
+    uint32_t oldpos;
+    int8_t wave[ST3_SCOPE_SAMPLES];
+} st3_engine_ch_info_t;
+
+typedef struct st3_engine_telemetry {
+    bool playing;
+    bool paused;
+    bool auditioning;
+    int loop_count;
+    int order;
+    int active_orders;
+    int pattern;
+    int row;
+    int played_pct;
+    int active_ch_count;
+    int active_ch_map[32];
+    st3_engine_ch_info_t ch[32];
+    int16_t out_l[ST3_SCOPE_SAMPLES];
+    int16_t out_r[ST3_SCOPE_SAMPLES];
+    uint8_t note_spec[96];
+} st3_engine_telemetry_t;
+
 typedef struct st3_engine_state {
     bool initialized;
     bool module_loaded;
@@ -62,8 +109,10 @@ void st3_engine_audition_note(int ch, uint8_t note, uint8_t ins, uint8_t vol);
 void st3_engine_audition_loop(int ch, uint8_t note, uint8_t ins, uint8_t vol);
 void st3_engine_stop_audition(void);
 void st3_engine_render(int16_t *stereo_interleaved, int frames);
+void st3_engine_record_output(const int16_t *stereo_interleaved, int frames);
 int st3_engine_render_wav(const char *out_path, int rate, int max_seconds);
 void st3_engine_get_state(st3_engine_state_t *out);
+void st3_engine_get_telemetry(st3_engine_telemetry_t *out);
 void st3_engine_lock(void);
 void st3_engine_unlock(void);
 const char *st3_engine_last_error(void);

@@ -76,6 +76,17 @@
 #define UI_PASTE_MIX        2
 #define UI_PASTE_NOTES_ONLY 3
 
+#define UI_INFO_BOTTOM_NONE          0
+#define UI_INFO_BOTTOM_TRACK5        1
+#define UI_INFO_BOTTOM_TRACK8        2
+#define UI_INFO_BOTTOM_TRACK18       3
+#define UI_INFO_BOTTOM_CH_SCOPE      4
+#define UI_INFO_BOTTOM_OUT_SCOPE     5
+#define UI_INFO_BOTTOM_NOTE_SPECTRUM 6
+#define UI_INFO_BOTTOM_NOTE_DOTS8    7
+#define UI_INFO_BOTTOM_VALUES        8
+#define UI_INFO_BOTTOM_COUNT         9
+
 typedef struct {
     const char *name;
     const char *key;
@@ -153,6 +164,9 @@ typedef struct {
     bool window_scale_dirty;
     int help_page;
     int help_prev_page;
+    int info_eq_channels;
+    int info_bottom_mode;
+    int info_ch_scroll;
     undo_t undo[UNDO_MAX];
     int undo_len, undo_pos;
     /* input prompt */

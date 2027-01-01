@@ -31,6 +31,9 @@ void ui_init(ui_t *ui) {
     ui->last_note = 0x40;
     ui->last_vol = ST3DOC_VOL_NONE;
     ui->chord_idx = -1;
+    ui->info_eq_channels = 8;
+    ui->info_bottom_mode = UI_INFO_BOTTOM_NONE;
+    ui->info_ch_scroll = 0;
     ui->hex_high = true;
 }
 
@@ -67,6 +70,7 @@ void ui_reset_for_module(ui_t *ui) {
     ui->f3_text_view = false;
     ui->f3_text_scroll = 0;
     ui->f4_return_to_f3 = false;
+    ui->info_ch_scroll = 0;
     ui->undo_len = 0;
     ui->undo_pos = 0;
     ui->mark_set = false;

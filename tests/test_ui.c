@@ -833,6 +833,23 @@ static int test_phase8_pattern_and_area_ops(void) {
     return rc;
 }
 
+static int test_phase9_info_state(void) {
+    ui_t ui;
+    ui_init(&ui);
+    int rc = 0;
+    if (check(ui.info_eq_channels == 8, "default info_eq_channels == 8")) rc = 1;
+    if (check(ui.info_bottom_mode == UI_INFO_BOTTOM_NONE, "default info_bottom_mode == None")) rc = 1;
+    if (check(ui.info_ch_scroll == 0, "default info_ch_scroll == 0")) rc = 1;
+    ui.info_eq_channels = 16;
+    ui.info_bottom_mode = UI_INFO_BOTTOM_VALUES;
+    ui.info_ch_scroll = 5;
+    ui_reset_for_module(&ui);
+    if (check(ui.info_ch_scroll == 0, "reset_for_module resets info_ch_scroll")) rc = 1;
+    if (check(ui.info_eq_channels == 16 && ui.info_bottom_mode == UI_INFO_BOTTOM_VALUES,
+              "reset_for_module preserves user InfoPage layout")) rc = 1;
+    return rc;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
@@ -843,6 +860,7 @@ int main(void) {
     if (test_pattern_layout_helpers() != 0) return 1;
     if (test_f3_helpers() != 0) return 1;
     if (test_phase8_pattern_and_area_ops() != 0) return 1;
+    if (test_phase9_info_state() != 0) return 1;
     printf("ok\n");
     return 0;
 }

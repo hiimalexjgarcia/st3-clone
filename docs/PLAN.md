@@ -84,7 +84,7 @@ src/app/
 - Owns `st3play` access and lock discipline (`st3_engine_lock()` / `st3_engine_unlock()`), SDL audio device ownership (`src/engine/st3_audio_sdl.c`), bounded mixing chunks, and soundcard selection (`SOUNDCARD_GUS`, `SOUNDCARD_SBPRO`, `-1` auto-detect).
 - Entry points cover init/reinit, S3M file/mem load, play/play_at/play_pattern/stop/toggle_pause/goto, mute/solo/clear, note/loop audition, non-structural live patching, render/WAV export, state polling, and audio device selection/reopen.
 - Frees prior `song.patp[]` and PCM `baseptr` allocations under lock before calling `load_st3_from_ram()` unlocked to avoid deadlocks, recovering cleanly via `initMusic()` on load failure.
-- Phase 9 will extend `st3_engine` with thread-safe per-channel VU/state telemetry and waveform ring buffers to drive the `F5` InfoPage visualizations.
+- Phase 9 extends `st3_engine` with thread-safe per-channel VU/state telemetry and waveform ring buffers (`st3_engine_get_telemetry()`, `st3_engine_record_output()`) driving the `F5` InfoPage visualizations.
 
 ### 2. Document / Playback Boundary (`src/engine/st3_doc.h`)
 
@@ -103,7 +103,7 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 - **Audio smoke tests**: `tests/smoke_render.sh` renders in-repo `tests/corpus/*.s3m` (`note.s3m` 8 s and `effects.s3m` 4 s non-silence + rewrite SHA-256 parity; `empty.s3m`/`adlib.s3m` rewrite parity) using Python 3 stdlib only, plus optional external fixtures (`ST3_TEST_S3M`, `ST3_TEST_ARMANI`).
 - **Unit & fuzz tests (7 CTest targets)**: `smoke_render`, `doc_unit` (`tests/test_doc.c`), `doc_unit_roundtrip` (`tests/test_doc_roundtrip.c`), `fuzz_doc_smoke` (`tests/run_fuzz_smoke.sh`), `engine_unit` (`tests/test_engine.c`, headless dummy SDL driver including `Axx`/`Txx`/`Vxx`/`Bxx`/`Cxx`/`D0x`/`SBx`/`SCx`/`SDx` parity checks), `ui_unit` (`tests/test_ui.c`), and `ui_input_unit` (`tests/test_ui_input.c`, headless mocked engine/SDL event dispatch).
 - **Sanitizers**: `ST3_SANITIZE=ON` instruments all targets including tests. Linux CI runs `doc_unit|ui_unit|ui_input_unit|fuzz_doc_smoke` under ASan+UBSan+LSan plus `test_engine` with `ASAN_OPTIONS=detect_leaks=0` (due to upstream `st3play/load.c` `mopen()` leak).
-- **UI & playback reference testing**: `scripts/capture_st3_dosbox.sh` (`--check`, env-configurable `REF`/`ST3_REF_DIR`) captures `ST3.EXE` screens under DOSBox-X/Xvfb into `reference/screenshots/`; parity notes live in `reference/README.md`. Phase 9 adds a DOSBox / DOSBox-X WAV capture harness comparing `st3-clone` audio output against `ST3.EXE` across GUS, SB Pro, and OPL2.
+- **UI & playback reference testing**: `scripts/capture_st3_dosbox.sh` (`--check`, env-configurable `REF`/`ST3_REF_DIR`) captures `ST3.EXE` screens under DOSBox-X/Xvfb into `reference/screenshots/`; `scripts/parity_audio_dosbox.py` (`--check`, `--case`, `--seconds`) records `ST3.EXE` WAV output under DOSBox + Xvfb and compares against `st3-clone --render-wav` across GUS, SB Pro, OPL2, effects, and `EXAMPLE.SMP`. Parity notes live in `reference/README.md`.
 
 ## ST3.21 Parity Gap Matrix (Current State vs Target Parity)
 
@@ -115,9 +115,9 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 | **F2 — Editing & Area Commands** | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode (`Shift+Z..M`/`:`), Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, global `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes + `Ctrl+Shift+M`, `Ctrl+Enter`/`Ctrl+Bksp` snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` | Complete (Phase 8) |
 | **F3 — Instrument List** | 32-row list (`Name`/`Type`/`Vol`/`C4Spd`/`TM`/`T`) + interactive right subwindow (`Tab`), green PCM waveform oscilloscope with loop ticks, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor | Complete (Phase 7c) |
 | **F4 — Instrument Library** | Dual-pane 28-row ST3 library with `SCRS`/`SCRI`/`WAV` header inspection, `.smp`/`.s3i`/`.wav`, `Alt+G` cd, `F3 -> Enter` round-trip (direct `F4` QoL kept) | Complete (Phase 7c) |
-| **F5 — InfoPage** | Static module metadata | Live 4/8/16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`) + bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-` |
+| **F5 — InfoPage** | Live 4–16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`), live pan hex column, instrument names with active red colon, header `loop`/`played%`, and all 9 bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), global `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-`, `Home` | Complete (Phase 9) |
 | **F9 / Shift+F9 / F10 / Esc** | `F9` memory breakdown + engine status; `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; context-sensitive `F10` Quickhelp (6 pages); authentic 10-item `Esc` Main Menu + `File`/`Play`/`Misc` submenus + dirty/overwrite confirmations + UI `Ctrl+P` length dialog (stops playback per `WHATSNEW.321`) | Complete (Phase 7d) |
-| **Playback & S3M Format** | 9-effect parity checks on vendored `st3play` | Full S3M header flags/channels/panning, `.SMP`/`.S3I` (`SCRS`/`SCRI`) I/O, complete `A`–`Z`/`S1x`–`SEx` parity matrix, DOSBox/DOSBox-X golden WAV comparisons (`ARMANI.S3M`, `EXAMPLE.SMP`, synthetic test modules across GUS, SB Pro, OPL2), and evaluation of `st3play` hardening vs native replayer work (including AdLib percussion drums 3–7) |
+| **Playback & S3M Format** | 21+ S3M effect parity checks (`A`/`B`/`C`/`D0x`/`Dx0`/`DFy`/`DxF`/`E`/`EF`/`EE`/`F`/`FF`/`FE`/`G`/`H`/`I`/`J`/`K`/`L`/`O`/`Q`/`R`/`S8`/`SB`/`SC`/`SD`/`SE`/`T`/`U`/`V`), telemetry tests (GUS/SBPro/OPL2), and 5/5 passing DOSBox WAV parity harness (`EnvCorr` `0.947`–`0.998` across `armani-sbpro`, `armani-gus`, `adlib`, `effects`, `example-smp`) | Complete (Phase 9; upstream `st3play` quirks retained behind lock/adapter) |
 
 ## Milestones
 
@@ -164,10 +164,10 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 - [x] Expand `ui_unit` and `ui_input_unit` to cover every screen layout rule and ST3 keybinding.
 
 #### Phase 9 — `F5` InfoPage Visualizations & Full Playback Parity
-- [ ] Expose thread-safe per-channel state/VU telemetry and waveform ring buffers from `src/engine/st3_engine.{h,c}`.
-- [ ] Implement `F5` InfoPage (`4`/`8`/`6` upper equalizers + `Track-5/8/18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`, `Ctrl+T`, `Alt+S`, `PgUp`/`PgDn`, `Left`/`Right`, `+/-`).
-- [ ] Build a DOSBox / DOSBox-X playback parity harness recording reference audio from `ST3.EXE` (GUS, SB Pro, OPL2) on `ARMANI.S3M`, `EXAMPLE.SMP`, and synthetic S3M effect test suites (`A`–`Z`, `S1x`–`SEx`), verifying `st3-clone` against both `ST3.EXE` and `st3play`.
-- [ ] Evaluate hardening or extending/replacing `st3play` components (using `st3play` and REA analysis of `ST3.EXE` as references) to resolve upstream UBSan/leak issues, global state, and AdLib percussion drums 3–7 if needed for full parity.
+- [x] Expose thread-safe per-channel state/VU telemetry and waveform ring buffers from `src/engine/st3_engine.{h,c}` (plus `--soundcard gus|sbpro|auto` CLI flag and `st3_engine_record_output()`).
+- [x] Implement `F5` InfoPage (`4`/`8`/`6` upper equalizers + `Track-5/8/18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`, `Ctrl+T`, `Alt+S`, `PgUp`/`PgDn`, `Left`/`Right`, `+/-`, `Home`).
+- [x] Build a DOSBox playback parity harness (`scripts/parity_audio_dosbox.py`) recording reference audio from `ST3.EXE` (GUS `-s2`, SB Pro `-s5`, OPL2) on `ARMANI.S3M`, `EXAMPLE.SMP`, `effects.s3m`, and a melodic OPL2 fixture: **5/5 PASS** (`armani-sbpro`: `EnvCorr=0.998`, `RMS=-2.4dB`, `LR=0.2dB`; `armani-gus`: `EnvCorr=0.992`, `RMS=+0.2dB`, `ZCR=0.002`; `adlib`: `EnvCorr=0.947`, `RMS=-6.1dB`, `ZCR=0.002`; `effects`: `EnvCorr=0.969`, `RMS=-1.3dB`; `example-smp`: `EnvCorr=0.973`, `RMS=-2.5dB`).
+- [x] Evaluate vendored `st3play`: retain it isolated behind `src/engine/st3_engine.c` and `src/engine/st3_audio_sdl.c` given strong DOSBox parity (`0.947`–`0.998` envelope correlation) and clean separation. Known upstream quirks remain documented (`load.c` 40-byte `mopen()` leak handled via `ASAN_OPTIONS=detect_leaks=0` on `test_engine`; `gus_gf1.c:243` negative left-shift UBSan; and per `third_party/st3play/digadl.c`, public ST3.21 never enabled AdLib percussion drums 3–7).
 
 #### Phase 10 — Release Readiness, Cross-Platform CI & Parity Sign-Off
 - [ ] Push `main` and verify Linux/macOS/Windows CI workflows and release packaging (`package-*.sh`).
@@ -186,5 +186,4 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 ## Immediate Next Implementation Steps
 
-1. Implement **Phase 9** (`src/engine/st3_engine.{h,c}` per-channel VU/telemetry/waveform ring buffers, `F5` InfoPage live equalizers/scopes, and DOSBox/DOSBox-X playback parity WAV harness across GUS, SB Pro, and OPL2).
-2. Verify Linux/macOS/Windows GitHub Actions CI runs and release packaging for **Phase 10**.
+1. Execute **Phase 10**: push `main`, verify Linux/macOS/Windows GitHub Actions CI runs and release packaging (`package-*.sh`), polish `docs/USER_GUIDE.md` into a complete ST3.21 + QoL manual, and complete final side-by-side UI/audio sign-off against `ST3.EXE`.

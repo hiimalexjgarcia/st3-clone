@@ -264,7 +264,267 @@ static int test_s3m_effects_parity(int16_t *pcm) {
         if (check(late_peak > 500, "SD3 triggers loud at tick 3")) return 1;
     }
 
+    /* 10g. Exx / Fxx / EFx / FFx / EEx / FEx pitch slides */
+    {
+        st3_engine_telemetry_t tel;
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx Exx/Fxx doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 1; r0->info = 0x06; /* A06 */
+        st3_cell_t *r1 = st3_doc_cell(&doc, 0, 1, 0);
+        r1->cmd = 5; r1->info = 0x10; /* E10 down */
+        st3_cell_t *r2 = st3_doc_cell(&doc, 0, 2, 0);
+        r2->cmd = 6; r2->info = 0x20; /* F20 up */
+        st3_cell_t *r3 = st3_doc_cell(&doc, 0, 3, 0);
+        r3->cmd = 5; r3->info = 0xF4; /* EF4 fine down */
+        st3_cell_t *r4 = st3_doc_cell(&doc, 0, 4, 0);
+        r4->cmd = 6; r4->info = 0xF4; /* FF4 fine up */
+        st3_cell_t *r5 = st3_doc_cell(&doc, 0, 5, 0);
+        r5->cmd = 5; r5->info = 0xE8; /* EE8 extra fine down */
+        st3_cell_t *r6 = st3_doc_cell(&doc, 0, 6, 0);
+        r6->cmd = 6; r6->info = 0xE8; /* FE8 extra fine up */
+        if (check(load_and_start_fx(&doc) == 0, "fx Exx/Fxx start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        (void)render_peak_chunks(pcm, 512);
+        st3_engine_get_telemetry(&tel);
+        uint16_t p0 = tel.ch[0].period;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 2) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p_after_e = tel.ch[0].period;
+        if (check(p0 > 0 && p_after_e > p0, "E10 increases period (lowers pitch)")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 3) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p_after_f = tel.ch[0].period;
+        if (check(p_after_f < p_after_e, "F20 decreases period (raises pitch)")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 4) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p_after_ef = tel.ch[0].period;
+        if (check(p_after_ef > p_after_f, "EF4 fine slide down increases period")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 5) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p_after_ff = tel.ch[0].period;
+        if (check(p_after_ff < p_after_ef, "FF4 fine slide up decreases period")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 6) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p_after_ee = tel.ch[0].period;
+        if (check(p_after_ee > p_after_ff, "EE8 extra-fine slide down increases period")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 7) break; }
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.ch[0].period < p_after_ee, "FE8 extra-fine slide up decreases period")) return 1;
+    }
+
+    /* 10h. Gxx tone portamento, Lxy dual porta+volslide */
+    {
+        st3_engine_telemetry_t tel;
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx Gxx/Lxy doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 1; r0->info = 0x06;
+        st3_cell_t *r1 = st3_doc_cell(&doc, 0, 1, 0);
+        r1->note = 0x50; r1->cmd = 7; r1->info = 0x10; /* G10 up toward C-5 */
+        st3_cell_t *r2 = st3_doc_cell(&doc, 0, 2, 0);
+        r2->cmd = 12; r2->info = 0x04; /* L04 continue porta + vol down */
+        if (check(load_and_start_fx(&doc) == 0, "fx Gxx/Lxy start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        (void)render_peak_chunks(pcm, 512);
+        st3_engine_get_telemetry(&tel);
+        uint16_t p0 = tel.ch[0].period;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 2) break; }
+        st3_engine_get_telemetry(&tel);
+        uint16_t p1 = tel.ch[0].period;
+        if (check(p1 < p0 && p1 > (uint16_t)(p0 / 2), "G10 slides toward target period")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 3) break; }
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.ch[0].period < p1 && tel.ch[0].vol < 64, "L04 continues porta and slides vol down")) return 1;
+    }
+
+    /* 10i. Hxy vibrato, Kxy dual vib+volslide, Uxx fine vibrato */
+    {
+        st3_engine_telemetry_t tel;
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx H/K/U doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 8; r0->info = 0x8F; /* H8F */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06;
+        st3_cell_t *r1 = st3_doc_cell(&doc, 0, 1, 0);
+        r1->cmd = 11; r1->info = 0x04; /* K04 continue vib + vol down */
+        st3_cell_t *r2 = st3_doc_cell(&doc, 0, 2, 0);
+        r2->cmd = 21; r2->info = 0x8F; /* U8F fine vibrato */
+        if (check(load_and_start_fx(&doc) == 0, "fx H/K/U start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        bool vib_changed = false;
+        uint16_t org_p = 0;
+        for (int i = 0; i < 60; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_telemetry(&tel);
+            if (org_p == 0) org_p = tel.ch[0].org_period;
+            if (tel.ch[0].period != org_p && tel.ch[0].period > 0) vib_changed = true;
+            if (tel.row >= 2) break;
+        }
+        if (check(vib_changed, "H8F modulates period around org_period")) return 1;
+        if (check(tel.ch[0].vol < 64, "K04 slides volume down")) return 1;
+        bool uvib_changed = false;
+        for (int i = 0; i < 60; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_telemetry(&tel);
+            if (tel.ch[0].period != org_p && tel.ch[0].period > 0) uvib_changed = true;
+            if (tel.row >= 3) break;
+        }
+        if (check(uvib_changed, "U8F fine vibrato modulates period")) return 1;
+    }
+
+    /* 10j. Ixy tremor, Jxy arpeggio, Qxy retrig, Rxy tremolo */
+    {
+        st3_engine_telemetry_t tel;
+        st3_doc_t doc;
+        if (check(build_fx_doc(&doc, 1) == 0, "fx I/J/Q/R doc")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 9; r0->info = 0x11; /* I11 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06;
+        if (check(load_and_start_fx(&doc) == 0, "fx I11 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        bool saw_on = false, saw_off = false;
+        for (int i = 0; i < 40; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_telemetry(&tel);
+            if (tel.ch[0].m_vol > 0) saw_on = true;
+            else saw_off = true;
+            if (tel.row >= 1) break;
+        }
+        if (check(saw_on && saw_off, "I11 alternates audible and silent ticks")) return 1;
+
+        if (check(build_fx_doc(&doc, 1) == 0, "fx J37 doc")) return 1;
+        r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 10; r0->info = 0x37; /* J37 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06;
+        if (check(load_and_start_fx(&doc) == 0, "fx J37 start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        uint32_t min_spd = 0xFFFFFFFFu, max_spd = 0;
+        for (int i = 0; i < 40; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_telemetry(&tel);
+            if (tel.ch[0].speed > 0 && tel.ch[0].speed < min_spd) min_spd = tel.ch[0].speed;
+            if (tel.ch[0].speed > max_spd) max_spd = tel.ch[0].speed;
+            if (tel.row >= 1) break;
+        }
+        if (check(max_spd > min_spd, "J37 arpeggio cycles mixing speed")) return 1;
+
+        if (check(build_fx_doc(&doc, 1) == 0, "fx Q12/R8F doc")) return 1;
+        r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 17; r0->info = 0x12; /* Q12 (-1 vol every 2 ticks) */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06;
+        st3_cell_t *r1 = st3_doc_cell(&doc, 0, 1, 0);
+        r1->note = 0x40; r1->ins = 1; r1->vol = 48; r1->cmd = 18; r1->info = 0x8F; /* R8F tremolo */
+        if (check(load_and_start_fx(&doc) == 0, "fx Q12/R8F start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        for (int i = 0; i < 40; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 1) break; }
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.ch[0].vol < 64, "Q12 retrig steps volume down")) return 1;
+        uint8_t min_mv = 255, max_mv = 0;
+        for (int i = 0; i < 40; i++) {
+            (void)render_peak_chunks(pcm, 256);
+            st3_engine_get_telemetry(&tel);
+            if (tel.ch[0].m_vol < min_mv) min_mv = tel.ch[0].m_vol;
+            if (tel.ch[0].m_vol > max_mv) max_mv = tel.ch[0].m_vol;
+            if (tel.row >= 2) break;
+        }
+        if (check(max_mv > min_mv, "R8F tremolo modulates volume")) return 1;
+    }
+
+    /* 10k. Oxx sample offset, S8x panning, SEx pattern delay, Dx0/DFy/DxF */
+    {
+        st3_engine_telemetry_t tel;
+        st3_doc_t doc;
+        if (check(st3_doc_new_empty(&doc) == 0, "fx Oxx doc")) return 1;
+        uint8_t big[1024];
+        for (int i = 0; i < 1024; i++) big[i] = (uint8_t)(128 + ((i & 31) < 16 ? 50 : -50));
+        if (check(st3_doc_load_pcm_mem(&doc, 1, big, sizeof(big), 8363u, "Big") == 0, "fx Oxx pcm")) return 1;
+        if (check(st3_doc_set_instrument_params(&doc, 1, 64, 8363u, 0, 1024, 0) == 0, "fx Oxx params")) return 1;
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64; r0->cmd = 15; r0->info = 0x02; /* O02 -> pos 512 */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 19; st3_doc_cell(&doc, 0, 0, 1)->info = 0x8A; /* S8A pan */
+        st3_doc_cell(&doc, 0, 1, 0)->cmd = 19; st3_doc_cell(&doc, 0, 1, 0)->info = 0xE2; /* SE2 delay */
+        if (check(load_and_start_fx(&doc) == 0, "fx O02/S8A start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        (void)render_peak_chunks(pcm, 256);
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.ch[0].pos >= 512, "O02 starts sample at offset >= 512")) return 1;
+        if (check(tel.ch[1].pan == 0x0Au, "S8A sets channel pan to 0xA")) return 1;
+
+        /* Dx0 / DFy / DxF */
+        if (check(build_fx_doc(&doc, 1) == 0, "fx D slide doc")) return 1;
+        r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 20; r0->cmd = 4; r0->info = 0x40; /* D40 up */
+        st3_doc_cell(&doc, 0, 0, 1)->cmd = 1; st3_doc_cell(&doc, 0, 0, 1)->info = 0x06;
+        st3_doc_cell(&doc, 0, 1, 0)->cmd = 4; st3_doc_cell(&doc, 0, 1, 0)->info = 0xF5; /* DF5 fine down 5 */
+        st3_doc_cell(&doc, 0, 2, 0)->cmd = 4; st3_doc_cell(&doc, 0, 2, 0)->info = 0x3F; /* D3F fine up 3 */
+        if (check(load_and_start_fx(&doc) == 0, "fx D slide start")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 1) break; }
+        st3_engine_get_telemetry(&tel);
+        uint8_t v_up = tel.ch[0].vol;
+        if (check(v_up > 20, "D40 slides volume up")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 2) break; }
+        st3_engine_get_telemetry(&tel);
+        uint8_t v_fdn = tel.ch[0].vol;
+        if (check(v_fdn == (uint8_t)(v_up - 5), "DF5 fine vol down by 5")) return 1;
+        for (int i = 0; i < 60; i++) { (void)render_peak_chunks(pcm, 256); st3_engine_get_state(&st); if (st.row >= 3) break; }
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.ch[0].vol == (uint8_t)(v_fdn + 3), "D3F fine vol up by 3")) return 1;
+    }
+
     st3_engine_shutdown();
+    return 0;
+}
+
+static int test_telemetry_and_scopes(const char *note_path, int16_t *pcm) {
+    st3_engine_telemetry_t tel;
+
+    /* GUS & SBPro PCM telemetry */
+    for (int sc = 0; sc <= 1; sc++) {
+        if (check(st3_engine_init(44100, 1024, sc) == 0, "tel init")) return 1;
+        if (check(st3_engine_load_s3m_file(note_path) == 0, "tel load note.s3m")) return 1;
+        st3_engine_play_at(0, 0);
+        (void)render_peak_chunks(pcm, 1024);
+        st3_engine_get_telemetry(&tel);
+        if (check(tel.playing && tel.active_ch_count >= 1, "tel playing & active_ch_count")) return 1;
+        int c0 = tel.active_ch_map[0];
+        if (check(tel.ch[c0].vu > 0 && tel.ch[c0].ins >= 1 && tel.ch[c0].hz > 0, "tel ch vu/ins/hz")) return 1;
+        bool out_nz = false, wave_nz = false, spec_nz = false;
+        for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+            if (tel.out_l[i] != 0 || tel.out_r[i] != 0) out_nz = true;
+            if (tel.ch[c0].wave[i] != 0) wave_nz = true;
+        }
+        for (int i = 0; i < 96; i++) {
+            if (tel.note_spec[i] > 0) spec_nz = true;
+        }
+        if (check(out_nz && wave_nz && spec_nz, "tel out/wave/note_spec non-zero")) return 1;
+        st3_engine_shutdown();
+    }
+
+    /* AdLib OPL2 telemetry */
+    {
+        st3_doc_t doc;
+        if (check(st3_doc_new_empty(&doc) == 0, "tel adlib doc")) return 1;
+        if (check(st3_doc_init_adlib(&doc, 1, "TestFM") == 0, "tel init_adlib")) { st3_doc_free(&doc); return 1; }
+        doc.channels[0] = 16u; /* A1 */
+        st3_cell_t *r0 = st3_doc_cell(&doc, 0, 0, 0);
+        r0->note = 0x40; r0->ins = 1; r0->vol = 64;
+        if (check(st3_doc_write_back(&doc) == 0, "tel adlib wb")) { st3_doc_free(&doc); return 1; }
+        if (check(st3_engine_init(44100, 1024, 1) == 0, "tel adlib init")) { st3_doc_free(&doc); return 1; }
+        if (check(st3_engine_load_s3m_mem(doc.data, doc.len) == 0, "tel adlib load")) { st3_doc_free(&doc); return 1; }
+        st3_doc_free(&doc);
+        st3_engine_play_at(0, 0);
+        (void)render_peak_chunks(pcm, 1024);
+        st3_engine_get_telemetry(&tel);
+        bool wave_nz = false;
+        for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+            if (tel.ch[0].wave[i] != 0) wave_nz = true;
+        }
+        if (check(tel.ch[0].is_adlib && tel.ch[0].active && tel.ch[0].vu > 0 && wave_nz,
+                  "tel adlib active/vu/wave")) return 1;
+        st3_engine_shutdown();
+    }
     return 0;
 }
 
@@ -766,6 +1026,7 @@ int main(int argc, char **argv) {
     if (check(st.soundcard == 1, "soundcard honored as SBPRO")) return 1;
 
     st3_engine_shutdown();
+    if (test_telemetry_and_scopes(note_path, pcm) != 0) return 1;
     if (test_s3m_effects_parity(pcm) != 0) return 1;
     SDL_Quit();
     printf("ok\n");

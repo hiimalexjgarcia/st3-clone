@@ -18,14 +18,23 @@ int main(int argc, char **argv) {
     const char *save_out = NULL;
     int wav_seconds = 30;
     int wav_rate = 44100;
+    int cli_soundcard = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--render-wav") == 0 && i + 1 < argc) { wav_out = argv[++i]; continue; }
         if (strcmp(argv[i], "--save-s3m") == 0 && i + 1 < argc) { save_out = argv[++i]; continue; }
         if (strcmp(argv[i], "--wav-seconds") == 0 && i + 1 < argc) { wav_seconds = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "--wav-rate") == 0 && i + 1 < argc) { wav_rate = atoi(argv[++i]); continue; }
+        if (strcmp(argv[i], "--soundcard") == 0 && i + 1 < argc) {
+            const char *sc = argv[++i];
+            if (strcmp(sc, "gus") == 0) cli_soundcard = 0;
+            else if (strcmp(sc, "sbpro") == 0) cli_soundcard = 1;
+            else if (strcmp(sc, "auto") == 0) cli_soundcard = -1;
+            else { fprintf(stderr, "invalid --soundcard '%s' (expected gus|sbpro|auto)\n", sc); return 1; }
+            continue;
+        }
         if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N] [--wav-rate Hz] [--save-s3m out.s3m]\n");
+            printf("Usage: st3-clone [module.s3m] [--render-wav out.wav] [--wav-seconds N] [--wav-rate Hz] [--soundcard gus|sbpro|auto] [--save-s3m out.s3m]\n");
             return 0;
         }
         if (!module_path) module_path = argv[i];
@@ -50,7 +59,7 @@ int main(int argc, char **argv) {
         SDL_SetMainReady();
 #endif
         if (SDL_Init(0) != 0) { fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError()); return 1; }
-        if (st3_engine_init(wav_rate, 1024, 0) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); SDL_Quit(); return 1; }
+        if (st3_engine_init(wav_rate, 1024, cli_soundcard) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); SDL_Quit(); return 1; }
         if (st3_engine_load_s3m_file(module_path) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
         if (st3_engine_render_wav(wav_out, wav_rate, wav_seconds) != 0) { fprintf(stderr, "%s\n", st3_engine_last_error()); st3_engine_shutdown(); SDL_Quit(); return 1; }
         st3_engine_shutdown();
@@ -113,7 +122,9 @@ int main(int argc, char **argv) {
         ui_end_frame_events(&ui);
 
         st3_engine_state_t st;
+        static st3_engine_telemetry_t tel;
         st3_engine_get_state(&st);
+        st3_engine_get_telemetry(&tel);
         if (st.playing) {
             ui.cur_row = st.row;
             ui.cur_pat = st.pattern;
@@ -126,7 +137,7 @@ int main(int argc, char **argv) {
             SDL_SetWindowSize(win, UI_COLS * UI_CW * ui.cfg.window_scale,
                               UI_ROWS * UI_CH * ui.cfg.window_scale);
         }
-        ui_draw_page(ren, &st, &doc, &ui, module_path);
+        ui_draw_page(ren, &st, &tel, &doc, &ui, module_path);
         SDL_RenderPresent(ren);
         SDL_Delay(16);
     }

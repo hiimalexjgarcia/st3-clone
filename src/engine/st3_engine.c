@@ -1,5 +1,6 @@
 #include "st3_engine.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,27 @@ static int g_mix_rate = 44100;
 static int g_mix_buffer_frames = 1024;
 static int g_soundcard = SOUNDCARD_GUS;
 static int g_last_tempo = 125;
+
+#define ST3_OUT_RING_CAP 512
+static int16_t g_out_ring_l[ST3_OUT_RING_CAP];
+static int16_t g_out_ring_r[ST3_OUT_RING_CAP];
+static uint32_t g_out_ring_pos = 0;
+static uint8_t g_ch_vu[32];
+static uint8_t g_note_spec[96];
+static float g_adl_phase[9];
+static int g_loop_count = 0;
+static int g_prev_ord = -1;
+
+static void reset_telemetry_locked(void) {
+    memset(g_out_ring_l, 0, sizeof(g_out_ring_l));
+    memset(g_out_ring_r, 0, sizeof(g_out_ring_r));
+    g_out_ring_pos = 0;
+    memset(g_ch_vu, 0, sizeof(g_ch_vu));
+    memset(g_note_spec, 0, sizeof(g_note_spec));
+    memset(g_adl_phase, 0, sizeof(g_adl_phase));
+    g_loop_count = 0;
+    g_prev_ord = -1;
+}
 
 static void restore_order_if_looping_locked(void) {
     if (!g_pattern_loop) return;
@@ -126,6 +148,7 @@ int st3_engine_init(int mix_rate, int mix_buffer_frames, int soundcard) {
     g_mute_mask = 0;
     memset(g_saved_order, 0xFF, sizeof(g_saved_order));
     memset(g_saved_channels, 0xFF, sizeof(g_saved_channels));
+    reset_telemetry_locked();
     g_initialized = true;
     set_error("ok");
     return 0;
@@ -141,6 +164,7 @@ void st3_engine_shutdown(void) {
     g_auditioning = false;
     g_audition_saved_pat = 0;
     g_mute_mask = 0;
+    reset_telemetry_locked();
 }
 
 void st3_engine_set_soundcard(int soundcard) {
@@ -493,6 +517,7 @@ int st3_engine_load_s3m_mem(const uint8_t *data, size_t len) {
     memcpy(g_saved_channels, song.header.channel, 32);
     apply_mute_mask_locked();
     g_last_tempo = song.header.inittempo ? song.header.inittempo : 125;
+    reset_telemetry_locked();
     unlockMixer();
     set_error("ok");
     return 0;
@@ -541,6 +566,7 @@ void st3_engine_play_at(int order, int row) {
         song.np_patoff = -1;
         audio.playing = true;
         g_paused = false;
+        reset_telemetry_locked();
     }
     unlockMixer();
 }
@@ -573,6 +599,7 @@ void st3_engine_play_pattern(int pattern, int row) {
         song.np_patoff = -1;
         audio.playing = true;
         g_paused = false;
+        reset_telemetry_locked();
     } else {
         restore_order_if_looping_locked();
     }
@@ -587,6 +614,7 @@ void st3_engine_stop(void) {
     shutupsounds();
     audio.playing = false;
     g_paused = false;
+    reset_telemetry_locked();
     unlockMixer();
 }
 
@@ -750,9 +778,20 @@ void st3_engine_stop_audition(void) {
     unlockMixer();
 }
 
+void st3_engine_record_output(const int16_t *stereo_interleaved, int frames) {
+    if (!stereo_interleaved || frames <= 0) return;
+    for (int i = 0; i < frames; i++) {
+        uint32_t idx = g_out_ring_pos % ST3_OUT_RING_CAP;
+        g_out_ring_l[idx] = stereo_interleaved[i * 2];
+        g_out_ring_r[idx] = stereo_interleaved[i * 2 + 1];
+        g_out_ring_pos++;
+    }
+}
+
 void st3_engine_render(int16_t *stereo_interleaved, int frames) {
     if (!stereo_interleaved || frames <= 0) return;
     musmixer(stereo_interleaved, frames);
+    st3_engine_record_output(stereo_interleaved, frames);
 }
 
 static void wav_write_header(FILE *f, uint32_t frq) {
@@ -874,6 +913,232 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     out->pcm_voices = activePCMVoices();
     out->opl_voices = activeAdLibVoices();
     snprintf(out->module_name, sizeof(out->module_name), "%s", song.header.name);
+    st3_engine_unlock();
+}
+
+void st3_engine_get_telemetry(st3_engine_telemetry_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!g_initialized || !g_module_loaded) return;
+
+    st3_engine_lock();
+    bool is_playing = audio.playing && !g_auditioning;
+    bool is_active_audio = audio.playing || g_auditioning;
+    out->playing = is_playing;
+    out->paused = g_paused;
+    out->auditioning = g_auditioning;
+
+    int active_orders = 0;
+    for (int i = 0; i < MAX_ORDERS && i < (int)song.header.ordnum; i++) {
+        if (song.order[i] == 255u) break;
+        active_orders++;
+    }
+    int cur_ord = song.breakpat ? song.np_ord : ((song.np_ord > 0) ? (song.np_ord - 1) : 0);
+    if (cur_ord < 0) cur_ord = 0;
+    if (cur_ord > 255) cur_ord = 255;
+    int cur_row = song.np_row;
+    if (cur_row < 0) cur_row = 0;
+    if (cur_row > 63) cur_row = 63;
+
+    if (is_playing) {
+        if (g_prev_ord >= 0 && cur_ord < g_prev_ord) {
+            g_loop_count++;
+        }
+        g_prev_ord = cur_ord;
+    } else if (!g_paused) {
+        g_prev_ord = -1;
+    }
+
+    out->loop_count = g_loop_count;
+    out->order = cur_ord;
+    out->active_orders = active_orders;
+    out->pattern = g_auditioning ? g_audition_saved_pat : song.np_pat;
+    out->row = cur_row;
+    if (active_orders > 0) {
+        int pct = ((cur_ord * 64 + cur_row) * 100) / (active_orders * 64);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        out->played_pct = pct;
+    }
+
+    if (is_active_audio) {
+        uint32_t start = (g_out_ring_pos >= ST3_SCOPE_SAMPLES)
+                         ? (g_out_ring_pos - ST3_SCOPE_SAMPLES) : 0u;
+        for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+            uint32_t idx = (start + (uint32_t)i) % ST3_OUT_RING_CAP;
+            out->out_l[i] = g_out_ring_l[idx];
+            out->out_r[i] = g_out_ring_r[idx];
+        }
+    }
+
+    for (int i = 0; i < 96; i++) {
+        if (g_note_spec[i] > 4u) g_note_spec[i] = (uint8_t)(g_note_spec[i] - 4u);
+        else g_note_spec[i] = 0u;
+    }
+
+    out->active_ch_count = 0;
+    for (int c = 0; c < 32; c++) {
+        st3_engine_ch_info_t *ci = &out->ch[c];
+        uint8_t base = g_saved_channels[c];
+        ci->ch_type = base;
+        ci->muted = (g_mute_mask & (1u << c)) != 0;
+        if (base >= 128u) {
+            g_ch_vu[c] = 0;
+            continue;
+        }
+        out->active_ch_map[out->active_ch_count++] = c;
+        uint8_t hw = base & 0x7Fu;
+        ci->hw = hw;
+        ci->is_adlib = (hw >= 16u);
+        if (hw >= ACHANNELS) {
+            g_ch_vu[c] = 0;
+            continue;
+        }
+
+        const zchn_t *z = &song._zchn[hw];
+        if (ci->is_adlib) {
+            ci->ins = (z->lastadlins > 0u && z->lastadlins <= MAX_INSTRUMENTS && z->lastadlins != 101u)
+                      ? z->lastadlins : z->lastins;
+        } else {
+            ci->ins = z->lastins;
+        }
+        ci->note = z->lastnote;
+        int av = (z->avol > 0) ? (int)z->avol : 0;
+        if (av > 64) av = 64;
+        ci->vol = (uint8_t)av;
+        ci->m_vol = (z->m_vol <= 64u) ? z->m_vol : 64u;
+
+        if (z->apanpos & 0xF0u) {
+            ci->pan = z->apanpos & 0x0Fu;
+        } else if (song.header.defaultpan252 == 252u && (song.defaultpan[c] & 0x20u)) {
+            ci->pan = song.defaultpan[c] & 0x0Fu;
+        } else if (!song.stereomode) {
+            ci->pan = 7u;
+        } else if (hw < 8u) {
+            ci->pan = 3u;
+        } else if (hw < 16u) {
+            ci->pan = 12u;
+        } else {
+            ci->pan = 7u;
+        }
+
+        ci->period = (uint16_t)z->aspd;
+        ci->org_period = (uint16_t)z->aorgspd;
+        ci->hz = (z->aspd > 0) ? (uint32_t)(14317456u / (uint32_t)z->aspd) : 0u;
+        ci->speed = z->m_speed;
+        ci->pos = z->m_pos;
+        ci->pos_low = z->m_poslow;
+        ci->end = z->m_end;
+        ci->loop = z->m_loop;
+        ci->oldpos = z->m_oldpos;
+        ci->cmd = z->cmd;
+        ci->info = z->info;
+        ci->speed_chg = z->alastnfo;
+
+        uint8_t target_vu = 0;
+        if (!ci->is_adlib) {
+            bool pcm_on = is_active_audio && !ci->muted && z->m_base != NULL &&
+                          z->m_speed > 0u && z->m_pos != 0xFFFFFFFFu &&
+                          z->m_pos < z->m_end && ci->m_vol > 0u;
+            if (pcm_on) {
+                ci->active = true;
+                uint32_t hard_len = z->m_end;
+                uint32_t loop_start = z->m_loop;
+                bool has_loop = ((uint16_t)loop_start != 65535u) && (loop_start < z->m_end);
+                if (ci->ins >= 1u && ci->ins <= song.header.insnum) {
+                    const ds_smp *si = &song.ins[ci->ins - 1u];
+                    if (si->type == 1u && si->baseptr == z->m_base && si->length > 0u) {
+                        if (hard_len > si->length) hard_len = si->length;
+                        if (has_loop && si->lend > loop_start && si->lend <= hard_len) {
+                            /* keep loop_start */
+                        } else if (has_loop && loop_start >= hard_len) {
+                            has_loop = false;
+                        }
+                    }
+                }
+                uint32_t step_fp = (z->m_speed > 0u) ? (z->m_speed >> 1) : 32768u;
+                if (step_fp < 4096u) step_fp = 4096u;
+                if (step_fp > 262144u) step_fp = 262144u;
+                uint32_t cur_p = z->m_pos;
+                uint32_t cur_f = z->m_poslow & 0xFFFFu;
+                int peak = 0;
+                for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+                    if (cur_p >= hard_len) {
+                        if (has_loop && hard_len > loop_start) {
+                            uint32_t span = hard_len - loop_start;
+                            cur_p = loop_start + ((cur_p - loop_start) % span);
+                        } else {
+                            ci->wave[i] = 0;
+                            continue;
+                        }
+                    }
+                    int s = (int)z->m_base[cur_p];
+                    int scaled = (s * (int)ci->m_vol) / 64;
+                    if (scaled < -127) scaled = -127;
+                    if (scaled > 127) scaled = 127;
+                    ci->wave[i] = (int8_t)scaled;
+                    int a = scaled < 0 ? -scaled : scaled;
+                    if (a > peak) peak = a;
+                    cur_f += step_fp;
+                    cur_p += cur_f >> 16;
+                    cur_f &= 0xFFFFu;
+                }
+                int vu_est = peak / 2;
+                int vol_floor = ((int)ci->m_vol * 3) / 4;
+                if (peak > 0 && vu_est < vol_floor) vu_est = vol_floor;
+                if (vu_est > 64) vu_est = 64;
+                target_vu = (uint8_t)vu_est;
+            }
+        } else if (hw <= 24u) {
+            bool adl_on = is_active_audio && !ci->muted &&
+                          z->lastadlins > 0u && z->lastadlins <= song.header.insnum &&
+                          ci->vol > 0u && z->lastnote < 0xFEu && z->addherzretrig != 254u;
+            if (adl_on) {
+                ci->active = true;
+                int ai = (int)(hw - 16u);
+                uint32_t adl_hz = (((uint32_t)(z->addherzhi & 0x7FFFu)) << 16) | (uint32_t)z->addherzlo;
+                if (adl_hz == 0u) adl_hz = ci->hz ? ci->hz : 440u;
+                float freq_norm = (float)adl_hz / 4096.0f;
+                if (freq_norm < 0.05f) freq_norm = 0.05f;
+                if (freq_norm > 0.9f) freq_norm = 0.9f;
+                float amp = (float)(ci->m_vol ? ci->m_vol : ci->vol) / 64.0f;
+                float ph = g_adl_phase[ai];
+                for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+                    float v = sinf(ph) * amp * 110.0f;
+                    int iv = (int)v;
+                    if (iv < -127) iv = -127;
+                    if (iv > 127) iv = 127;
+                    ci->wave[i] = (int8_t)iv;
+                    ph += freq_norm * 0.65f;
+                }
+                while (ph > 6.2831853f) ph -= 6.2831853f;
+                g_adl_phase[ai] = ph;
+                target_vu = ci->m_vol ? ci->m_vol : ci->vol;
+            }
+        }
+
+        if (target_vu > g_ch_vu[c]) {
+            g_ch_vu[c] = target_vu;
+        } else if (g_ch_vu[c] > 4u) {
+            g_ch_vu[c] = (uint8_t)(g_ch_vu[c] - 4u);
+        } else {
+            g_ch_vu[c] = 0u;
+        }
+        ci->vu = g_ch_vu[c];
+
+        if (ci->active && ci->vu > 0u && ci->note < 0xF0u) {
+            int oct = (int)(ci->note >> 4);
+            int semi = (int)(ci->note & 0x0Fu);
+            if (semi < 12) {
+                int idx = oct * 12 + semi;
+                if (idx >= 0 && idx < 96 && ci->vu > g_note_spec[idx]) {
+                    g_note_spec[idx] = ci->vu;
+                }
+            }
+        }
+    }
+
+    memcpy(out->note_spec, g_note_spec, sizeof(out->note_spec));
     st3_engine_unlock();
 }
 
