@@ -54,21 +54,23 @@ static void apply_mute_mask_locked(void) {
         }
         if (g_mute_mask & (1u << ch)) {
             song.header.channel[ch] = (uint8_t)(base | 0x80u);
-            int hw = base & 0x7Fu;
-            if (hw < ACHANNELS) {
-                zchn_t *zc = &song._zchn[hw];
-                if (zc->achannelused) {
-                    zc->avol = 0;
-                    if (hw >= 16 && hw <= 24) zc->addherzretrigvol = 1;
-                    setvol(zc);
-                    silenced_any = true;
+            if (audio.playing) {
+                int hw = base & 0x7Fu;
+                if (hw < ACHANNELS) {
+                    zchn_t *zc = &song._zchn[hw];
+                    if (zc->achannelused) {
+                        zc->avol = 0;
+                        if (hw >= 16 && hw <= 24) zc->addherzretrigvol = 1;
+                        setvol(zc);
+                        silenced_any = true;
+                    }
                 }
             }
         } else {
             song.header.channel[ch] = base;
         }
     }
-    if (silenced_any) updateregs();
+    if (silenced_any && audio.playing) updateregs();
 }
 
 static void set_error(const char *msg) {
@@ -112,6 +114,8 @@ int st3_engine_init(int mix_rate, int mix_buffer_frames, int soundcard) {
     }
     lockMixer();
     audio.playing = false;
+    audio.samplesPerTickInt = 0;
+    audio.samplesPerTickFrac = 0;
     audio.fMixingVol = 32767.0f;
     unlockMixer();
     g_module_loaded = false;
@@ -380,7 +384,7 @@ int st3_engine_patch_instrument_pcm(int ins1, uint8_t vol, uint32_t c2spd,
                     touched = true;
                 }
             }
-            if (touched) updateregs();
+            if (touched && audio.playing) updateregs();
         } else {
             int8_t *tail = p + ins->length;
             int8_t a = tail[-1];

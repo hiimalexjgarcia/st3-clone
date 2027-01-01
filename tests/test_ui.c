@@ -690,6 +690,149 @@ static int test_f3_helpers(void) {
     return 0;
 }
 
+static int test_phase8_pattern_and_area_ops(void) {
+    st3_doc_t doc;
+    if (check(st3_doc_new_empty(&doc) == 0, "p8 new_empty")) return 1;
+    st3_doc_init_adlib(&doc, 1, "Lead");
+    st3_doc_set_instrument_params(&doc, 1, 40u, 8363u, 0u, 0u, 0u);
+    ui_t ui;
+    ui_init(&ui);
+    ui.page = UI_PAGE_PATTERN;
+
+    int rc = 0;
+    /* Key helper lookups */
+    if (check(ui_default_note_ins_key(SDLK_q) == 1 && ui_default_note_ins_key(SDLK_p) == 10 &&
+              ui_default_note_ins_key(SDLK_a) == 11 && ui_default_note_ins_key(SDLK_l) == 19 &&
+              ui_default_note_ins_key(SDLK_z) == 0, "default note ins keys")) rc = 1;
+    if (check(ui_chord_select_key(SDLK_z) == 0 && ui_chord_select_key(SDLK_m) == 6 &&
+              ui_chord_select_key(SDLK_q) == -1, "chord select keys")) rc = 1;
+
+    ui.chord_idx = 0; /* Major: 0, 4, 7, -1 */
+    ui.cur_ch = 2;
+    if (check(ui_chord_channel_mask(&ui) == ((1u << 2) | (1u << 3) | (1u << 4)),
+              "chord channel mask Major at ch 2")) rc = 1;
+    ui.chord_idx = -1;
+    ui.cur_ch = 0;
+
+    /* Snapshot save/restore */
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x40;
+    st3_doc_cell(&doc, 0, 0, 0)->ins = 1;
+    ui_pattern_snapshot_save(&doc, &ui);
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x55;
+    if (check(ui_pattern_snapshot_restore(&doc, &ui) == 0 &&
+              st3_doc_cell(&doc, 0, 0, 0)->note == 0x40, "pattern snapshot restore")) rc = 1;
+
+    /* Paste modes: PASTE, OVERWRITE, MIX, NOTES_ONLY + whole-ch / whole-pat */
+    st3_cell_t *src = st3_doc_cell(&doc, 0, 0, 0);
+    src->note = 0x40; src->ins = 1; src->vol = 30; src->cmd = 1; src->info = 6;
+    ui.blk_active = true; ui.blk_pat = 0; ui.blk_r0 = 0; ui.blk_r1 = 0; ui.blk_c0 = 0; ui.blk_c1 = 0;
+    ui_block_copy(&doc, &ui);
+    ui.blk_active = false;
+
+    st3_cell_t *d1 = st3_doc_cell(&doc, 0, 2, 0);
+    d1->note = 0x50; d1->ins = 2; d1->vol = 50; d1->cmd = 7; d1->info = 8;
+    ui.cur_row = 2; ui.cur_ch = 0;
+    if (check(ui_block_paste_mode(&doc, &ui, UI_PASTE_NOTES_ONLY) == 1 &&
+              d1->note == 0x40 && d1->ins == 1 && d1->vol == 50 && d1->cmd == 7 && d1->info == 8,
+              "UI_PASTE_NOTES_ONLY preserves vol/cmd")) rc = 1;
+
+    d1->vol = 10;
+    if (check(ui_block_paste_mode(&doc, &ui, UI_PASTE_PASTE) == 1 &&
+              d1->note == 0x40 && d1->vol == 30 && d1->cmd == 1 && d1->info == 6,
+              "UI_PASTE_PASTE overwrites non-empty fields")) rc = 1;
+
+    /* Clear cmd only */
+    ui.blk_active = true; ui.blk_r0 = 2; ui.blk_r1 = 2; ui.blk_c0 = 0; ui.blk_c1 = 0;
+    if (check(ui_block_clear_cmd(&doc, &ui) == 1 && d1->note == 0x40 && d1->cmd == 0 && d1->info == 0,
+              "ui_block_clear_cmd keeps note")) rc = 1;
+
+    /* Whole channel copy/overwrite starts at row 0 */
+    ui.blk_r0 = 0; ui.blk_r1 = 63; ui.blk_c0 = 0; ui.blk_c1 = 0;
+    ui_block_copy(&doc, &ui);
+    if (check(ui.clip_whole_ch && !ui.clip_whole_pat, "clip_whole_ch set")) rc = 1;
+    ui.cur_row = 10; ui.cur_ch = 1;
+    ui_block_paste_mode(&doc, &ui, UI_PASTE_OVERWRITE);
+    if (check(st3_doc_cell(&doc, 0, 0, 1)->note == 0x40, "whole-ch overwrite aligned to row 0")) rc = 1;
+
+    /* Whole pattern copy/paste starts at (0,0) */
+    ui.blk_r0 = 0; ui.blk_r1 = 63; ui.blk_c0 = 0; ui.blk_c1 = 31;
+    ui_block_copy(&doc, &ui);
+    if (check(ui.clip_whole_pat, "clip_whole_pat set")) rc = 1;
+    st3_doc_cell(&doc, 0, 0, 0)->note = 0x60;
+    ui.cur_row = 5; ui.cur_ch = 5;
+    ui_block_paste_mode(&doc, &ui, UI_PASTE_PASTE);
+    if (check(st3_doc_cell(&doc, 0, 0, 0)->note == 0x40, "whole-pat paste aligned to (0,0)")) rc = 1;
+
+    /* Swap overlapping rectangles */
+    st3_doc_cell(&doc, 0, 4, 2)->note = 0x30;
+    st3_doc_cell(&doc, 0, 5, 2)->note = 0x32;
+    st3_doc_cell(&doc, 0, 6, 2)->note = 0x34;
+    ui.blk_active = true; ui.blk_r0 = 4; ui.blk_r1 = 5; ui.blk_c0 = 2; ui.blk_c1 = 2;
+    ui.cur_row = 5; ui.cur_ch = 2;
+    if (check(ui_block_swap(&doc, &ui) > 0 &&
+              st3_doc_cell(&doc, 0, 4, 2)->note == 0x32 &&
+              st3_doc_cell(&doc, 0, 5, 2)->note == 0x30 &&
+              st3_doc_cell(&doc, 0, 6, 2)->note == 0x32, "overlapping ui_block_swap")) rc = 1;
+
+    /* Set vol (all vs notes_only), set ins, scale vol (with ins default fallback) */
+    st3_doc_cell(&doc, 0, 10, 3)->note = 0x40;
+    st3_doc_cell(&doc, 0, 10, 3)->ins = 1;
+    st3_doc_cell(&doc, 0, 10, 3)->vol = ST3DOC_VOL_NONE;
+    st3_doc_cell(&doc, 0, 11, 3)->note = ST3DOC_NOTE_NONE;
+    st3_doc_cell(&doc, 0, 11, 3)->vol = 12;
+    ui.blk_r0 = 10; ui.blk_r1 = 11; ui.blk_c0 = 3; ui.blk_c1 = 3;
+    ui_block_set_vol(&doc, &ui, 20, true);
+    if (check(st3_doc_cell(&doc, 0, 10, 3)->vol == 20 &&
+              st3_doc_cell(&doc, 0, 11, 3)->vol == 12, "set_vol notes_only")) rc = 1;
+    ui_block_set_vol(&doc, &ui, 30, false);
+    if (check(st3_doc_cell(&doc, 0, 11, 3)->vol == 30, "set_vol all")) rc = 1;
+    ui_block_set_ins(&doc, &ui, 5);
+    if (check(st3_doc_cell(&doc, 0, 10, 3)->ins == 5 &&
+              st3_doc_cell(&doc, 0, 11, 3)->ins == 0, "set_ins notes/existing only")) rc = 1;
+    st3_doc_cell(&doc, 0, 10, 3)->ins = 1;
+    st3_doc_cell(&doc, 0, 10, 3)->vol = ST3DOC_VOL_NONE; /* ins 1 default vol = 40 */
+    ui_block_scale_vol(&doc, &ui, 3, 2);
+    if (check(st3_doc_cell(&doc, 0, 10, 3)->vol == 60 &&
+              st3_doc_cell(&doc, 0, 11, 3)->vol == 45, "scale_vol 3/2 uses ins default vol")) rc = 1;
+    ui_block_scale_vol(&doc, &ui, 2, 3);
+    if (check(st3_doc_cell(&doc, 0, 10, 3)->vol == 40 &&
+              st3_doc_cell(&doc, 0, 11, 3)->vol == 30, "scale_vol 2/3")) rc = 1;
+
+    /* Slide vol across rows 10..14 (0 -> 64) */
+    st3_doc_cell(&doc, 0, 10, 4)->vol = 0;
+    st3_doc_cell(&doc, 0, 14, 4)->vol = 64;
+    ui.blk_r0 = 10; ui.blk_r1 = 14; ui.blk_c0 = 4; ui.blk_c1 = 4;
+    ui_block_slide_vol(&doc, &ui);
+    if (check(st3_doc_cell(&doc, 0, 10, 4)->vol == 0 &&
+              st3_doc_cell(&doc, 0, 12, 4)->vol == 32 &&
+              st3_doc_cell(&doc, 0, 14, 4)->vol == 64, "slide_vol 0..64")) rc = 1;
+
+    /* Double & halve length */
+    st3_doc_cell(&doc, 0, 20, 5)->note = 0x40;
+    st3_doc_cell(&doc, 0, 21, 5)->note = 0x42;
+    ui.blk_r0 = 20; ui.blk_r1 = 21; ui.blk_c0 = 5; ui.blk_c1 = 5;
+    ui_block_double_len(&doc, &ui);
+    if (check(st3_doc_cell(&doc, 0, 20, 5)->note == 0x40 &&
+              st3_doc_cell(&doc, 0, 21, 5)->note == ST3DOC_NOTE_NONE &&
+              st3_doc_cell(&doc, 0, 22, 5)->note == 0x42 && ui.blk_r1 == 22,
+              "block double_len")) rc = 1;
+    ui_block_halve_len(&doc, &ui);
+    if (check(st3_doc_cell(&doc, 0, 20, 5)->note == 0x40 &&
+              st3_doc_cell(&doc, 0, 21, 5)->note == 0x42, "block halve_len")) rc = 1;
+
+    /* Insert / delete row */
+    st3_doc_cell(&doc, 0, 30, 6)->note = 0x47;
+    ui_pattern_insert_row(&doc, &ui, 0, 30, (1u << 6));
+    if (check(st3_doc_cell(&doc, 0, 30, 6)->note == ST3DOC_NOTE_NONE &&
+              st3_doc_cell(&doc, 0, 31, 6)->note == 0x47, "pattern insert_row")) rc = 1;
+    ui_pattern_delete_row(&doc, &ui, 0, 30, (1u << 6));
+    if (check(st3_doc_cell(&doc, 0, 30, 6)->note == 0x47 &&
+              st3_doc_cell(&doc, 0, 31, 6)->note == ST3DOC_NOTE_NONE, "pattern delete_row")) rc = 1;
+
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
@@ -699,6 +842,7 @@ int main(void) {
     if (test_config() != 0) return 1;
     if (test_pattern_layout_helpers() != 0) return 1;
     if (test_f3_helpers() != 0) return 1;
+    if (test_phase8_pattern_and_area_ops() != 0) return 1;
     printf("ok\n");
     return 0;
 }

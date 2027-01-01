@@ -1,6 +1,7 @@
 #include "app/ui_state.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const ui_page_info_t PAGES[UI_PAGE_COUNT] = {
@@ -27,7 +28,9 @@ void ui_init(ui_t *ui) {
     ui->edit_step = 1;
     ui->beat_rows = 4;
     ui->edit_mask = UI_EDIT_MASK_INS;
+    ui->last_note = 0x40;
     ui->last_vol = ST3DOC_VOL_NONE;
+    ui->chord_idx = -1;
     ui->hex_high = true;
 }
 
@@ -40,9 +43,15 @@ void ui_reset_for_module(ui_t *ui) {
     ui->pat_left_ch = 0;
     ui->stat_count = 0;
     ui->poly_mask = 0;
+    ui->last_note = 0x40;
     ui->last_vol = ST3DOC_VOL_NONE;
     ui->last_cmd = 0;
     ui->last_info = 0;
+    ui->chord_idx = -1;
+    ui->alt_repeat_key = 0;
+    ui->clip_whole_ch = false;
+    ui->clip_whole_pat = false;
+    ui->pat_snap_valid = false;
     ui->ord_row = 0;
     ui->f1_zone = F1_ZONE_ORDERS;
     ui->f1_ch_row = 0;
@@ -286,32 +295,75 @@ int ui_block_copy(const st3_doc_t *doc, ui_t *ui) {
         }
     }
     ui->clip_valid = true;
+    ui->clip_whole_ch = (r0 == 0 && r1 == 63 && c0 == c1);
+    ui->clip_whole_pat = (r0 == 0 && r1 == 63 && c0 == 0 && c1 == 31);
     ui->clip_rows = rows;
     ui->clip_cols = cols;
     return idx;
 }
 
-int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only) {
+static st3_cell_t empty_cell(void) {
+    st3_cell_t e = {
+        .note = ST3DOC_NOTE_NONE,
+        .ins = 0,
+        .vol = ST3DOC_VOL_NONE,
+        .cmd = 0,
+        .info = 0,
+    };
+    return e;
+}
+
+static void active_area_bounds(const ui_t *ui, int *r0, int *r1, int *c0, int *c1) {
+    if (ui->blk_active && ui->blk_pat == ui->cur_pat) {
+        block_bounds(ui, r0, r1, c0, c1);
+    } else {
+        *r0 = *r1 = ui->cur_row;
+        *c0 = *c1 = ui->cur_ch;
+    }
+}
+
+int ui_block_paste_mode(st3_doc_t *doc, ui_t *ui, int mode) {
     if (!doc || !ui || !ui->clip_valid || !doc->patterns) return -1;
     if (ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int base_r = ui->cur_row;
+    int base_c = ui->cur_ch;
+    if ((mode == UI_PASTE_PASTE || mode == UI_PASTE_OVERWRITE) && ui->clip_whole_pat) {
+        base_r = 0;
+        base_c = 0;
+    } else if (mode == UI_PASTE_OVERWRITE && ui->clip_whole_ch) {
+        base_r = 0;
+    }
     int changed = 0;
     for (int dr = 0; dr < ui->clip_rows; dr++) {
-        int r = ui->cur_row + dr;
+        int r = base_r + dr;
         if (r >= 64) break;
         for (int dc = 0; dc < ui->clip_cols; dc++) {
-            int ch = ui->cur_ch + dc;
+            int ch = base_c + dc;
             if (ch >= 32) break;
             st3_cell_t *dst = st3_doc_cell(doc, ui->cur_pat, r, ch);
             if (!dst) continue;
             st3_cell_t src = ui->clip[dr * ui->clip_cols + dc];
             st3_cell_t before = *dst;
             st3_cell_t after = before;
-            if (mix_only) {
+            if (mode == UI_PASTE_MIX) {
                 if (after.note == ST3DOC_NOTE_NONE && src.note != ST3DOC_NOTE_NONE) after.note = src.note;
                 if (after.ins == 0 && src.ins != 0) after.ins = src.ins;
                 if (after.vol == ST3DOC_VOL_NONE && src.vol != ST3DOC_VOL_NONE) after.vol = src.vol;
-                if (after.cmd == 0 && src.cmd != 0) after.cmd = src.cmd;
-                if (after.info == 0 && src.info != 0) after.info = src.info;
+                if (after.cmd == 0 && after.info == 0 && (src.cmd != 0 || src.info != 0)) {
+                    after.cmd = src.cmd;
+                    after.info = src.info;
+                }
+            } else if (mode == UI_PASTE_PASTE) {
+                if (src.note != ST3DOC_NOTE_NONE) after.note = src.note;
+                if (src.ins != 0) after.ins = src.ins;
+                if (src.vol != ST3DOC_VOL_NONE) after.vol = src.vol;
+                if (src.cmd != 0 || src.info != 0) {
+                    after.cmd = src.cmd;
+                    after.info = src.info;
+                }
+            } else if (mode == UI_PASTE_NOTES_ONLY) {
+                after.note = src.note;
+                after.ins = src.ins;
             } else {
                 after = src;
             }
@@ -326,22 +378,15 @@ int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only) {
     return changed;
 }
 
+int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only) {
+    return ui_block_paste_mode(doc, ui, mix_only ? UI_PASTE_MIX : UI_PASTE_OVERWRITE);
+}
+
 int ui_block_clear(st3_doc_t *doc, ui_t *ui) {
     if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
     int r0, r1, c0, c1;
-    if (ui->blk_active && ui->blk_pat == ui->cur_pat) {
-        block_bounds(ui, &r0, &r1, &c0, &c1);
-    } else {
-        r0 = r1 = ui->cur_row;
-        c0 = c1 = ui->cur_ch;
-    }
-    st3_cell_t empty = {
-        .note = ST3DOC_NOTE_NONE,
-        .ins = 0,
-        .vol = ST3DOC_VOL_NONE,
-        .cmd = 0,
-        .info = 0,
-    };
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    st3_cell_t empty = empty_cell();
     int changed = 0;
     for (int r = r0; r <= r1; r++) {
         for (int ch = c0; ch <= c1; ch++) {
@@ -359,15 +404,93 @@ int ui_block_clear(st3_doc_t *doc, ui_t *ui) {
     return changed;
 }
 
+int ui_block_clear_cmd(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int changed = 0;
+    for (int r = r0; r <= r1; r++) {
+        for (int ch = c0; ch <= c1; ch++) {
+            st3_cell_t *dst = st3_doc_cell(doc, ui->cur_pat, r, ch);
+            if (!dst) continue;
+            if (dst->cmd != 0 || dst->info != 0) {
+                if (dst->cmd != 0) ui_undo_push_cell(ui, ui->cur_pat, r, ch, 3, dst->cmd, 0);
+                if (dst->info != 0) ui_undo_push_cell(ui, ui->cur_pat, r, ch, 4, dst->info, 0);
+                dst->cmd = 0;
+                dst->info = 0;
+                changed++;
+            }
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_swap(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int rows = r1 - r0 + 1;
+    int cols = c1 - c0 + 1;
+    int dr0 = ui->cur_row;
+    int dc0 = ui->cur_ch;
+    if (dr0 + rows > 64) rows = 64 - dr0;
+    if (dc0 + cols > 32) cols = 32 - dc0;
+    if (rows <= 0 || cols <= 0) return 0;
+    if (dr0 == r0 && dc0 == c0) return 0;
+
+    size_t count = (size_t)rows * (size_t)cols;
+    st3_cell_t *src_buf = (st3_cell_t *)malloc(count * sizeof(st3_cell_t));
+    st3_cell_t *dst_buf = (st3_cell_t *)malloc(count * sizeof(st3_cell_t));
+    if (!src_buf || !dst_buf) {
+        free(src_buf);
+        free(dst_buf);
+        return -1;
+    }
+
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+            src_buf[i * cols + j] = *st3_doc_cell(doc, ui->cur_pat, r0 + i, c0 + j);
+            dst_buf[i * cols + j] = *st3_doc_cell(doc, ui->cur_pat, dr0 + i, dc0 + j);
+        }
+    }
+
+    int changed = 0;
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+            st3_cell_t *sc = st3_doc_cell(doc, ui->cur_pat, r0 + i, c0 + j);
+            st3_cell_t before = *sc;
+            st3_cell_t after = dst_buf[i * cols + j];
+            if (memcmp(&before, &after, sizeof(before)) != 0) {
+                push_cell_diff_undo(ui, ui->cur_pat, r0 + i, c0 + j, &before, &after);
+                *sc = after;
+                changed++;
+            }
+        }
+    }
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+            st3_cell_t *dc = st3_doc_cell(doc, ui->cur_pat, dr0 + i, dc0 + j);
+            st3_cell_t before = *dc;
+            st3_cell_t after = src_buf[i * cols + j];
+            if (memcmp(&before, &after, sizeof(before)) != 0) {
+                push_cell_diff_undo(ui, ui->cur_pat, dr0 + i, dc0 + j, &before, &after);
+                *dc = after;
+                changed++;
+            }
+        }
+    }
+
+    free(src_buf);
+    free(dst_buf);
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
 int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones) {
     if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
     int r0, r1, c0, c1;
-    if (ui->blk_active && ui->blk_pat == ui->cur_pat) {
-        block_bounds(ui, &r0, &r1, &c0, &c1);
-    } else {
-        r0 = r1 = ui->cur_row;
-        c0 = c1 = ui->cur_ch;
-    }
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
     int changed = 0;
     for (int r = r0; r <= r1; r++) {
         for (int ch = c0; ch <= c1; ch++) {
@@ -391,6 +514,307 @@ int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones) {
     }
     if (changed > 0) doc->dirty = true;
     return changed;
+}
+
+int ui_block_set_vol(st3_doc_t *doc, ui_t *ui, uint8_t vol, bool notes_only) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    if (vol > 64u) vol = 64u;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int changed = 0;
+    for (int r = r0; r <= r1; r++) {
+        for (int ch = c0; ch <= c1; ch++) {
+            st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, r, ch);
+            if (!c) continue;
+            if (notes_only && (c->note == ST3DOC_NOTE_NONE || c->note == ST3DOC_NOTE_CUT)) continue;
+            if (c->vol != vol) {
+                ui_undo_push_cell(ui, ui->cur_pat, r, ch, 2, c->vol, vol);
+                c->vol = vol;
+                changed++;
+            }
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_set_ins(st3_doc_t *doc, ui_t *ui, uint8_t ins) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int changed = 0;
+    for (int r = r0; r <= r1; r++) {
+        for (int ch = c0; ch <= c1; ch++) {
+            st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, r, ch);
+            if (!c) continue;
+            bool has_note = (c->note != ST3DOC_NOTE_NONE && c->note != ST3DOC_NOTE_CUT);
+            if (!has_note && c->ins == 0) continue;
+            if (c->ins != ins) {
+                ui_undo_push_cell(ui, ui->cur_pat, r, ch, 1, c->ins, ins);
+                c->ins = ins;
+                changed++;
+            }
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_scale_vol(st3_doc_t *doc, ui_t *ui, int num, int den) {
+    if (!doc || !ui || !doc->patterns || den <= 0 || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int changed = 0;
+    for (int r = r0; r <= r1; r++) {
+        for (int ch = c0; ch <= c1; ch++) {
+            st3_cell_t *c = st3_doc_cell(doc, ui->cur_pat, r, ch);
+            if (!c) continue;
+            int base = -1;
+            if (c->vol <= 64u) {
+                base = (int)c->vol;
+            } else if (c->note != ST3DOC_NOTE_NONE && c->note != ST3DOC_NOTE_CUT &&
+                       c->ins >= 1u && c->ins <= doc->ins_num) {
+                st3_ins_info_t info;
+                if (st3_doc_get_instrument(doc, c->ins, &info) == 0 && info.type != 0u) {
+                    base = (info.vol <= 64u) ? (int)info.vol : 64;
+                }
+            }
+            if (base < 0) continue;
+            int nv = (base * num) / den;
+            if (nv < 0) nv = 0;
+            if (nv > 64) nv = 64;
+            if (c->vol != (uint8_t)nv) {
+                ui_undo_push_cell(ui, ui->cur_pat, r, ch, 2, c->vol, (uint8_t)nv);
+                c->vol = (uint8_t)nv;
+                changed++;
+            }
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_double_len(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int span = 64 - r0;
+    int cols = c1 - c0 + 1;
+    if (span <= 0 || cols <= 0) return 0;
+
+    st3_cell_t *buf = (st3_cell_t *)malloc((size_t)span * (size_t)cols * sizeof(st3_cell_t));
+    if (!buf) return -1;
+    st3_cell_t empty = empty_cell();
+    for (int i = 0; i < span * cols; i++) buf[i] = empty;
+
+    for (int dr = 0; dr <= r1 - r0; dr++) {
+        int out_dr = dr * 2;
+        if (out_dr >= span) break;
+        for (int j = 0; j < cols; j++) {
+            buf[out_dr * cols + j] = *st3_doc_cell(doc, ui->cur_pat, r0 + dr, c0 + j);
+        }
+    }
+
+    int changed = 0;
+    for (int dr = 0; dr < span; dr++) {
+        for (int j = 0; j < cols; j++) {
+            st3_cell_t *dst = st3_doc_cell(doc, ui->cur_pat, r0 + dr, c0 + j);
+            st3_cell_t before = *dst;
+            st3_cell_t after = buf[dr * cols + j];
+            if (memcmp(&before, &after, sizeof(before)) != 0) {
+                push_cell_diff_undo(ui, ui->cur_pat, r0 + dr, c0 + j, &before, &after);
+                *dst = after;
+                changed++;
+            }
+        }
+    }
+    free(buf);
+    if (ui->blk_active && ui->blk_pat == ui->cur_pat) {
+        int nr1 = r0 + (r1 - r0) * 2;
+        if (nr1 > 63) nr1 = 63;
+        ui->blk_r0 = r0;
+        ui->blk_r1 = nr1;
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_halve_len(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    int len = r1 - r0 + 1;
+    int cols = c1 - c0 + 1;
+    if (len <= 0 || cols <= 0) return 0;
+
+    st3_cell_t *buf = (st3_cell_t *)malloc((size_t)len * (size_t)cols * sizeof(st3_cell_t));
+    if (!buf) return -1;
+    st3_cell_t empty = empty_cell();
+    for (int i = 0; i < len * cols; i++) buf[i] = empty;
+
+    for (int i = 0; i < len; i++) {
+        int sr = r0 + i * 2;
+        if (sr >= 64) break;
+        for (int j = 0; j < cols; j++) {
+            buf[i * cols + j] = *st3_doc_cell(doc, ui->cur_pat, sr, c0 + j);
+        }
+    }
+
+    int changed = 0;
+    for (int i = 0; i < len; i++) {
+        if (r0 + i >= 64) break;
+        for (int j = 0; j < cols; j++) {
+            st3_cell_t *dst = st3_doc_cell(doc, ui->cur_pat, r0 + i, c0 + j);
+            st3_cell_t before = *dst;
+            st3_cell_t after = buf[i * cols + j];
+            if (memcmp(&before, &after, sizeof(before)) != 0) {
+                push_cell_diff_undo(ui, ui->cur_pat, r0 + i, c0 + j, &before, &after);
+                *dst = after;
+                changed++;
+            }
+        }
+    }
+    free(buf);
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_block_slide_vol(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    int r0, r1, c0, c1;
+    active_area_bounds(ui, &r0, &r1, &c0, &c1);
+    if (r1 <= r0) return 0;
+    int span = r1 - r0;
+    int changed = 0;
+    for (int ch = c0; ch <= c1; ch++) {
+        const st3_cell_t *cs = st3_doc_cell(doc, ui->cur_pat, r0, ch);
+        const st3_cell_t *ce = st3_doc_cell(doc, ui->cur_pat, r1, ch);
+        if (!cs || !ce || cs->vol > 64u || ce->vol > 64u) continue;
+        int v0 = (int)cs->vol;
+        int v1 = (int)ce->vol;
+        for (int r = r0; r <= r1; r++) {
+            int dr = r - r0;
+            int v = (v0 * (span - dr) + v1 * dr + span / 2) / span;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            st3_cell_t *dst = st3_doc_cell(doc, ui->cur_pat, r, ch);
+            if (dst && dst->vol != (uint8_t)v) {
+                ui_undo_push_cell(ui, ui->cur_pat, r, ch, 2, dst->vol, (uint8_t)v);
+                dst->vol = (uint8_t)v;
+                changed++;
+            }
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_pattern_insert_row(st3_doc_t *doc, ui_t *ui, int pat, int row, uint32_t ch_mask) {
+    if (!doc || !ui || !doc->patterns || pat < 0 || pat >= doc->pat_num || row < 0 || row >= 64) return -1;
+    st3_cell_t empty = empty_cell();
+    int changed = 0;
+    for (int ch = 0; ch < 32; ch++) {
+        if ((ch_mask & (1u << ch)) == 0) continue;
+        for (int r = 63; r > row; r--) {
+            st3_cell_t *dst = st3_doc_cell(doc, pat, r, ch);
+            st3_cell_t *src = st3_doc_cell(doc, pat, r - 1, ch);
+            if (memcmp(dst, src, sizeof(*dst)) != 0) {
+                push_cell_diff_undo(ui, pat, r, ch, dst, src);
+                *dst = *src;
+                changed++;
+            }
+        }
+        st3_cell_t *top = st3_doc_cell(doc, pat, row, ch);
+        if (memcmp(top, &empty, sizeof(empty)) != 0) {
+            push_cell_diff_undo(ui, pat, row, ch, top, &empty);
+            *top = empty;
+            changed++;
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+int ui_pattern_delete_row(st3_doc_t *doc, ui_t *ui, int pat, int row, uint32_t ch_mask) {
+    if (!doc || !ui || !doc->patterns || pat < 0 || pat >= doc->pat_num || row < 0 || row >= 64) return -1;
+    st3_cell_t empty = empty_cell();
+    int changed = 0;
+    for (int ch = 0; ch < 32; ch++) {
+        if ((ch_mask & (1u << ch)) == 0) continue;
+        for (int r = row; r < 63; r++) {
+            st3_cell_t *dst = st3_doc_cell(doc, pat, r, ch);
+            st3_cell_t *src = st3_doc_cell(doc, pat, r + 1, ch);
+            if (memcmp(dst, src, sizeof(*dst)) != 0) {
+                push_cell_diff_undo(ui, pat, r, ch, dst, src);
+                *dst = *src;
+                changed++;
+            }
+        }
+        st3_cell_t *bot = st3_doc_cell(doc, pat, 63, ch);
+        if (memcmp(bot, &empty, sizeof(empty)) != 0) {
+            push_cell_diff_undo(ui, pat, 63, ch, bot, &empty);
+            *bot = empty;
+            changed++;
+        }
+    }
+    if (changed > 0) doc->dirty = true;
+    return changed;
+}
+
+void ui_pattern_snapshot_save(const st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return;
+    memcpy(ui->pat_snap, doc->patterns + (size_t)ui->cur_pat * 64u * 32u,
+           64u * 32u * sizeof(st3_cell_t));
+    ui->pat_snap_valid = true;
+    ui->pat_snap_pat = ui->cur_pat;
+}
+
+int ui_pattern_snapshot_restore(st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !ui || !doc->patterns || !ui->pat_snap_valid) return -1;
+    if (ui->cur_pat < 0 || ui->cur_pat >= doc->pat_num) return -1;
+    memcpy(doc->patterns + (size_t)ui->cur_pat * 64u * 32u,
+           ui->pat_snap, 64u * 32u * sizeof(st3_cell_t));
+    doc->dirty = true;
+    return 0;
+}
+
+uint32_t ui_chord_channel_mask(const ui_t *ui) {
+    if (!ui) return 1u;
+    int base = (ui->cur_ch >= 0 && ui->cur_ch < 32) ? ui->cur_ch : 0;
+    if (ui->chord_idx < 0 || ui->chord_idx >= ST3_CHORD_COUNT) return (1u << base);
+    const st3_chord_t *ch = &ui->cfg.chords[ui->chord_idx];
+    uint32_t mask = 0;
+    for (int j = 0; j < ST3_CHORD_NOTES; j++) {
+        if (ch->notes[j] >= 0 && base + j < 32) {
+            mask |= (1u << (base + j));
+        }
+    }
+    return mask ? mask : (1u << base);
+}
+
+int ui_default_note_ins_key(SDL_Keycode k) {
+    switch (k) {
+    case SDLK_q: return 1;  case SDLK_w: return 2;  case SDLK_e: return 3;  case SDLK_r: return 4;
+    case SDLK_t: return 5;  case SDLK_y: return 6;  case SDLK_u: return 7;  case SDLK_i: return 8;
+    case SDLK_o: return 9;  case SDLK_p: return 10;
+    case SDLK_a: return 11; case SDLK_s: return 12; case SDLK_d: return 13; case SDLK_f: return 14;
+    case SDLK_g: return 15; case SDLK_h: return 16; case SDLK_j: return 17; case SDLK_k: return 18;
+    case SDLK_l: return 19;
+    default: return 0;
+    }
+}
+
+int ui_chord_select_key(SDL_Keycode k) {
+    switch (k) {
+    case SDLK_z: return 0;
+    case SDLK_x: return 1;
+    case SDLK_c: return 2;
+    case SDLK_v: return 3;
+    case SDLK_b: return 4;
+    case SDLK_n: return 5;
+    case SDLK_m: return 6;
+    default: return -1;
+    }
 }
 
 void ui_sync_pattern_scroll(ui_t *ui) {

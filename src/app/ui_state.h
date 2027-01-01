@@ -71,6 +71,11 @@
 #define UI_CONFIRM_OVERWRITE_S3M 4
 #define UI_CONFIRM_OVERWRITE_WAV 5
 
+#define UI_PASTE_PASTE      0
+#define UI_PASTE_OVERWRITE  1
+#define UI_PASTE_MIX        2
+#define UI_PASTE_NOTES_ONLY 3
+
 typedef struct {
     const char *name;
     const char *key;
@@ -93,9 +98,12 @@ typedef struct {
     int pat_left_ch;
     int beat_rows;
     uint8_t edit_mask;
+    uint8_t last_note;
     uint8_t last_vol;
     uint8_t last_cmd;
     uint8_t last_info;
+    int chord_idx;
+    int alt_repeat_key;
     uint32_t poly_mask;
     int stat_count;
     int stat_ch[4];
@@ -121,8 +129,13 @@ typedef struct {
     bool blk_active;
     int blk_pat, blk_r0, blk_r1, blk_c0, blk_c1;
     bool clip_valid;
+    bool clip_whole_ch;
+    bool clip_whole_pat;
     int clip_rows, clip_cols;
     st3_cell_t clip[64 * 32];
+    bool pat_snap_valid;
+    int pat_snap_pat;
+    st3_cell_t pat_snap[64 * 32];
     /* File browsers */
     ui_browser_t lib_browser;
     ui_browser_t file_dialog;
@@ -186,8 +199,24 @@ void ui_block_unmark(ui_t *ui);
 bool ui_block_contains(const ui_t *ui, int pat, int row, int ch);
 int ui_block_copy(const st3_doc_t *doc, ui_t *ui);
 int ui_block_paste(st3_doc_t *doc, ui_t *ui, bool mix_only);
+int ui_block_paste_mode(st3_doc_t *doc, ui_t *ui, int mode);
 int ui_block_clear(st3_doc_t *doc, ui_t *ui);
+int ui_block_clear_cmd(st3_doc_t *doc, ui_t *ui);
+int ui_block_swap(st3_doc_t *doc, ui_t *ui);
 int ui_block_transpose(st3_doc_t *doc, ui_t *ui, int semitones);
+int ui_block_set_vol(st3_doc_t *doc, ui_t *ui, uint8_t vol, bool notes_only);
+int ui_block_set_ins(st3_doc_t *doc, ui_t *ui, uint8_t ins);
+int ui_block_scale_vol(st3_doc_t *doc, ui_t *ui, int num, int den);
+int ui_block_double_len(st3_doc_t *doc, ui_t *ui);
+int ui_block_halve_len(st3_doc_t *doc, ui_t *ui);
+int ui_block_slide_vol(st3_doc_t *doc, ui_t *ui);
+int ui_pattern_insert_row(st3_doc_t *doc, ui_t *ui, int pat, int row, uint32_t ch_mask);
+int ui_pattern_delete_row(st3_doc_t *doc, ui_t *ui, int pat, int row, uint32_t ch_mask);
+void ui_pattern_snapshot_save(const st3_doc_t *doc, ui_t *ui);
+int ui_pattern_snapshot_restore(st3_doc_t *doc, ui_t *ui);
+uint32_t ui_chord_channel_mask(const ui_t *ui);
+int ui_default_note_ins_key(SDL_Keycode k);
+int ui_chord_select_key(SDL_Keycode k);
 void ui_sync_pattern_scroll(ui_t *ui);
 int ui_toggle_stationary(ui_t *ui);
 void ui_reset_stationary(ui_t *ui);

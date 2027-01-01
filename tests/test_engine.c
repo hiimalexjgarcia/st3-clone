@@ -311,6 +311,11 @@ int main(int argc, char **argv) {
         if (check(st3_engine_patch_channels(pre_ch, true, pre_pan) == 0, "pre-play patch_channels")) return 1;
         st3_engine_get_state(&st);
         if (check(st.flags == 8 && !st.playing, "pre-play header flags updated while stopped")) return 1;
+        st3_engine_toggle_mute(0);
+        if (check(st3_engine_mute_mask() == 1u, "pre-play toggle_mute(0)")) return 1;
+        st3_engine_solo_channel(0);
+        st3_engine_clear_mutes();
+        if (check(st3_engine_mute_mask() == 0u, "pre-play clear_mutes")) return 1;
         if (check(st3_engine_load_s3m_file(note_path) == 0, "reload note.s3m after pre-play patch")) return 1;
     }
 

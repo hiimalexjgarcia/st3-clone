@@ -109,10 +109,10 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 | Screen / Area | Current `st3-clone` | ST3.21 Parity Target |
 |---|---|---|
-| **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 13-color RGB `0..63` editor, 4 presets, thin/bold), unified top header | Complete (Phase 7d; live `Chord`/`FreeMem` in Phase 8) |
+| **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 13-color RGB `0..63` editor, 4 presets, thin/bold), unified top header with live `Chord` display | Complete (Phase 8; live `FreeMem` optional/cross-platform) |
 | **F1 — Order List & Variables** | 32-row decimal orders, 32-ch mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + flags, inline `Song` box, `G`/`Enter` jump, live sync | Complete (Phase 7a) |
 | **F2 — Pattern Editor** | 5 ch × 32 rows, S3M channel labels (`01: L1`..), 10-col tabs, solid dividers, `.00`/`^^.`, configurable beat shading (`Ctrl+1..9`/`Ctrl+0`/`Ctrl+B`), live edit mask (`,`) & polychannel (`Alt+N`/`M`), stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight | Complete (Phase 7b) |
-| **F2 — Editing & Area Commands** | Basic QWERTY notes, `.`, `A-Z`, `[/]`, 9 block ops, `Alt+M/S/0` mute/solo | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode, Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, `Ctrl+Enter`/`Ctrl+Bksp` pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` |
+| **F2 — Editing & Area Commands** | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode (`Shift+Z..M`/`:`), Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, global `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes + `Ctrl+Shift+M`, `Ctrl+Enter`/`Ctrl+Bksp` snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` | Complete (Phase 8) |
 | **F3 — Instrument List** | 32-row list (`Name`/`Type`/`Vol`/`C4Spd`/`TM`/`T`) + interactive right subwindow (`Tab`), green PCM waveform oscilloscope with loop ticks, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor | Complete (Phase 7c) |
 | **F4 — Instrument Library** | Dual-pane 28-row ST3 library with `SCRS`/`SCRI`/`WAV` header inspection, `.smp`/`.s3i`/`.wav`, `Alt+G` cd, `F3 -> Enter` round-trip (direct `F4` QoL kept) | Complete (Phase 7c) |
 | **F5 — InfoPage** | Static module metadata | Live 4/8/16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`) + bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-` |
@@ -159,9 +159,9 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 - [x] `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog (stopping playback per `WHATSNEW.321`).
 
 #### Phase 8 — ST3 Keybinding & Pattern Editing Parity
-- [ ] Complete `F2` entry/navigation bindings: edit mask (`,`, `.`, `1` key-off), `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`.
-- [ ] Complete ST3 area/block commands (`Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K`), align channel muting to `Alt+F1..F8`/`Alt+F9`/`Alt+F10` (with non-colliding QoL solo), and add Chord mode, Default note playing (`Shift+Q..L`), Polychannel mode (`Alt+N`, `Bksp`), and pattern snapshot undo (`Ctrl+Enter`/`Ctrl+Bksp`) alongside `Ctrl+Z`/`Ctrl+Y`.
-- [ ] Expand `ui_unit` and `ui_input_unit` to cover every screen layout rule and ST3 keybinding.
+- [x] Complete `F2` entry/navigation bindings: edit mask (`,`, `.`, `1` key-off), `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`.
+- [x] Complete ST3 area/block commands (`Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K`), align channel muting to `Alt+F1..F8`/`Alt+F9`/`Alt+F10` (with non-colliding `Ctrl+Shift+M` clear), and add Chord mode, Default note playing (`Shift+Q..L`), Polychannel mode (`Alt+N`, `Bksp`), and pattern snapshot undo (`Ctrl+Enter`/`Ctrl+Bksp`) alongside `Ctrl+Z`/`Ctrl+Y`.
+- [x] Expand `ui_unit` and `ui_input_unit` to cover every screen layout rule and ST3 keybinding.
 
 #### Phase 9 — `F5` InfoPage Visualizations & Full Playback Parity
 - [ ] Expose thread-safe per-channel state/VU telemetry and waveform ring buffers from `src/engine/st3_engine.{h,c}`.
@@ -186,6 +186,5 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 ## Immediate Next Implementation Steps
 
-1. Implement **Phase 8** (full ST3 `F2` editing/navigation keys, area/block commands, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, Chord mode using the `Shift+F9` chords table, Default note playing `Shift+Q..L`, Polychannel refinements, and pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y`).
-2. Implement **Phase 9** (`F5` InfoPage live VU/scopes and DOSBox/DOSBox-X playback parity harness).
-3. Verify Linux/macOS/Windows GitHub Actions CI runs for `main`.
+1. Implement **Phase 9** (`src/engine/st3_engine.{h,c}` per-channel VU/telemetry/waveform ring buffers, `F5` InfoPage live equalizers/scopes, and DOSBox/DOSBox-X playback parity WAV harness across GUS, SB Pro, and OPL2).
+2. Verify Linux/macOS/Windows GitHub Actions CI runs and release packaging for **Phase 10**.

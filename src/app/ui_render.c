@@ -320,7 +320,13 @@ static void draw_header(SDL_Renderer *r, const st3_engine_state_t *st, const st3
         snprintf(line, sizeof(line), "%s", (doc && doc->dirty) ? "*untitled.s3m" : "(none)");
     }
     ui_draw_text_n(r, 52, 3, 25, PAL.well_hi, PAL.well_bg, line);
-    ui_draw_text_n(r, 52, 4, 25, PAL.well_hi, PAL.well_bg, "none");
+    const char *chord_label = "none";
+    if (ui->chord_idx >= 0 && ui->chord_idx < ST3_CHORD_COUNT) {
+        chord_label = ui->cfg.chords[ui->chord_idx].name[0] ? ui->cfg.chords[ui->chord_idx].name : "custom";
+    }
+    ui_draw_text_n(r, 52, 4, 25,
+                   ui->chord_idx >= 0 ? PAL.well_white : PAL.well_hi,
+                   PAL.well_bg, chord_label);
 
     int show_tempo = (st->playing && st->tempo > 0) ? st->tempo
                    : (doc && doc->init_tempo > 0) ? doc->init_tempo : st->tempo;
@@ -559,7 +565,7 @@ static void draw_pattern_slot_tab(SDL_Renderer *r, const st3_engine_state_t *st,
     snprintf(line, sizeof(line), " %02d: %-4s%c", ch + 1,
              st3_doc_channel_label(doc ? doc->channels[ch] : 255u),
              muted ? '*' : ' ');
-    ui_draw_text_n(r, cx + 1, 15, 10, muted ? PAL.panel_dim : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
+    ui_draw_text_n(r, cx + 1, 15, 10, muted ? PAL.well_fg : PAL.ch_hdr_fg, PAL.ch_hdr_bg, line);
 }
 
 static void draw_pattern_slot_cell(SDL_Renderer *r, const st3_doc_t *doc, const ui_t *ui,
@@ -570,8 +576,10 @@ static void draw_pattern_slot_cell(SDL_Renderer *r, const st3_doc_t *doc, const 
     ui_cell_text(c, ct);
     uint8_t warn = ui->mod_edit_mode ? ui_cell_mod_warn(c) : 0u;
     bool active_cell = (row == ui->cur_row && ch == ui->cur_ch);
+    bool chord_cursor = (!active_cell && ui->chord_idx >= 0 && row == ui->cur_row &&
+                         (ui_chord_channel_mask(ui) & (1u << ch)) != 0);
     bool in_blk = ui_block_contains(ui, pat, row, ch);
-    SDL_Color cell_base_bg = active_cell ? PAL.cur_bg
+    SDL_Color cell_base_bg = (active_cell || chord_cursor) ? PAL.cur_bg
                            : in_blk      ? ((is_beat_minor || is_beat_major) ? PAL.blk_beat : PAL.blk_bg)
                                          : row_bg;
     for (int k = 0; k < 13; k++) {
@@ -591,6 +599,7 @@ static void draw_pattern_slot_cell(SDL_Renderer *r, const st3_doc_t *doc, const 
 
         unsigned char glyph = (k == 10) ? (unsigned char)ct[k] : cell_display_char(ct[k]);
         SDL_Color cfg = active_field ? PAL.field_fg
+                      : (chord_cursor && k <= 2) ? PAL.bevel_hi
                       : is_warn      ? PAL.err_fg
                       : in_blk       ? PAL.well_white
                                      : PAL.well_fg;
@@ -633,7 +642,7 @@ static void draw_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, con
     char beat_buf[16];
     if (ui->beat_rows > 0) snprintf(beat_buf, sizeof(beat_buf), "%d", ui->beat_rows);
     else snprintf(beat_buf, sizeof(beat_buf), "off");
-    snprintf(line, sizeof(line), "Pat %02d/%02d Step:%d Beat:%s%s  , mask Alt+N poly Alt+T/R pin Ctrl+B",
+    snprintf(line, sizeof(line), "Pat %02d/%02d Skip:%d Beat:%s%s  , mask Alt+N poly Alt+T/R pin Ctrl+B",
              pat, doc && doc->pat_num ? doc->pat_num - 1 : 0, ui->edit_step,
              beat_buf, ui->mod_edit_mode ? " [MOD]" : "");
     ui_draw_text_n(r, 3, 13, 74, PAL.panel_dim, PAL.panel, line);
@@ -1449,46 +1458,54 @@ static void draw_help_page(SDL_Renderer *r, const ui_t *ui) {
     case UI_HELP_F2_KEYS1:
         ui_draw_text(r, 2, 15, PAL.panel_fg, PAL.panel, "Quickhelp; PATTERN 2/3: KEYS 1 (F10 next page)");
         ui_draw_text(r, 2, 16, PAL.panel_fg, PAL.panel, "(see Infopage help (F5+F10) for global keys)");
-        ui_draw_text(r, 2, 18, PAL.panel_fg, PAL.panel, "QWERTY     Enter note at cursor & audition");
-        ui_draw_text(r, 2, 19, PAL.panel_fg, PAL.panel, ".          Note cut (^^.)");
-        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "A-Z        Enter effect command (field 3)");
-        ui_draw_text(r, 2, 21, PAL.panel_fg, PAL.panel, "0-F        Hex ins / vol / effect info");
-        ui_draw_text(r, 2, 22, PAL.panel_fg, PAL.panel, ",          Toggle edit mask for current column");
-        ui_draw_text(r, 2, 23, PAL.panel_fg, PAL.panel, "TAB/S-TAB  Next / previous channel");
-        ui_draw_text(r, 2, 24, PAL.panel_fg, PAL.panel, "[ / ]      Previous / next pattern (Ctrl+Lt/Rt)");
-        ui_draw_text(r, 2, 25, PAL.panel_fg, PAL.panel, "F11 / F12  Lower / raise base octave");
-        ui_draw_text(r, 2, 26, PAL.panel_fg, PAL.panel, "+ / -      Increase / decrease edit step");
-        ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "CTRL-1..9  Set beat bar spacing (CTRL-0 off)");
-        ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "CTRL-B     Prompt distance between beat bars");
-        ui_draw_text(r, 2, 29, PAL.panel_fg, PAL.panel, "PGUP/PGDN  Jump by beat bars*4 (default 16)");
-        ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "HOME/END   Jump to row 00 / 63");
-        ui_draw_text(r, 2, 31, PAL.panel_fg, PAL.panel, "DEL        Clear field under cursor");
-        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "CTRL-INS   Add empty pattern");
-        ui_draw_text(r, 2, 33, PAL.panel_fg, PAL.panel, "ALT-D      Clone current pattern");
-        ui_draw_text(r, 2, 34, PAL.panel_fg, PAL.panel, "CTRL-DEL   Delete current pattern");
-        ui_draw_text(r, 2, 35, PAL.panel_fg, PAL.panel, "ALT-N      Toggle polymode for channel (M)");
-        ui_draw_text(r, 2, 36, PAL.panel_fg, PAL.panel, "ALT-T      Pin channel to stationary left split");
-        ui_draw_text(r, 2, 37, PAL.panel_fg, PAL.panel, "ALT-R      Reset stationary channels");
-        ui_draw_text(r, 2, 39, PAL.panel_fg, PAL.panel, "CTRL-Z     Undo last edit (multi-step QoL)");
-        ui_draw_text(r, 2, 40, PAL.panel_fg, PAL.panel, "CTRL-Y     Redo edit (also Ctrl+Shift+Z)");
-        ui_draw_text(r, 2, 42, PAL.panel_dim, PAL.panel, "Phase 8 adds full ST3 area/chord/default-note keys.");
+        ui_draw_text(r, 2, 18, PAL.panel_fg, PAL.panel, ",          Toggle edit mask for current column");
+        ui_draw_text(r, 2, 19, PAL.panel_fg, PAL.panel, "< >        Change current instrument");
+        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "/ *        Change baseoctave (also F11/F12)");
+        ui_draw_text(r, 2, 21, PAL.panel_fg, PAL.panel, "+ -        Change pattern (Shift: +/-4; also [/])");
+        ui_draw_text(r, 2, 22, PAL.panel_fg, PAL.panel, "{ }        Change global speed");
+        ui_draw_text(r, 2, 23, PAL.panel_fg, PAL.panel, ".          Clear field respecting edit mask");
+        ui_draw_text(r, 2, 24, PAL.panel_fg, PAL.panel, "1          Note cut / AdLib note-off (^^.)");
+        ui_draw_text(r, 2, 25, PAL.panel_fg, PAL.panel, "4 / 8      Audition note / row under cursor");
+        ui_draw_text(r, 2, 26, PAL.panel_fg, PAL.panel, "ALT-0..8   Set cursor skip (affects Up/Dn)");
+        ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "CTRL-1..9  Beat bar spacing (0 off, Ctrl+B prompt)");
+        ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "ALT-N      Toggle polymode for channel (M)");
+        ui_draw_text(r, 2, 29, PAL.panel_fg, PAL.panel, "CT-HM/END  Move 1 row up/down ignoring skip");
+        ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "HOME/END   3-stage: field -> row -> first/last ch");
+        ui_draw_text(r, 2, 31, PAL.panel_fg, PAL.panel, "BKSP       Step back by skip (and polychannel)");
+        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "INS/DEL    Insert/delete row (Sh: all ch, Ct: pat)");
+        ui_draw_text(r, 2, 33, PAL.panel_fg, PAL.panel, "ENTER      Pick up defaults from current cell");
+        ui_draw_text(r, 2, 34, PAL.panel_fg, PAL.panel, "CT-ENT/BKS Store / restore pattern undo snapshot");
+        ui_draw_text(r, 2, 35, PAL.panel_fg, PAL.panel, "ALT-T/R    Pin stationary channel (max 4) / reset");
+        ui_draw_text(r, 2, 36, PAL.panel_fg, PAL.panel, "SH-Q..L    Enter default note with ins 1..19");
+        ui_draw_text(r, 2, 37, PAL.panel_fg, PAL.panel, "SH-Z..M / : Select chord mode / disable chord mode");
+        ui_draw_text(r, 2, 39, PAL.panel_fg, PAL.panel, "CTRL-D     Clone pattern (QoL)");
+        ui_draw_text(r, 2, 40, PAL.panel_fg, PAL.panel, "CTRL-Z/Y   Multi-step Undo / Redo (QoL)");
         break;
     case UI_HELP_F2_KEYS2:
         ui_draw_text(r, 2, 15, PAL.panel_fg, PAL.panel, "Quickhelp; PATTERN 3/3: KEYS 2 (BLOCK COMMANDS)");
         ui_draw_text(r, 2, 16, PAL.panel_fg, PAL.panel, "(see Infopage help (F5+F10) for global keys)");
-        ui_draw_text(r, 2, 18, PAL.panel_fg, PAL.panel, "ALT-B      Mark begin of area");
-        ui_draw_text(r, 2, 19, PAL.panel_fg, PAL.panel, "ALT-E      Mark end of area");
-        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "ALT-U      Unmark area");
-        ui_draw_text(r, 2, 22, PAL.panel_fg, PAL.panel, "ALT-C      Copy area to clipboard");
-        ui_draw_text(r, 2, 23, PAL.panel_fg, PAL.panel, "ALT-O      Overwrite paste clipboard to cursor");
-        ui_draw_text(r, 2, 24, PAL.panel_fg, PAL.panel, "ALT-P      Mix paste clipboard (empty fields only)");
-        ui_draw_text(r, 2, 25, PAL.panel_fg, PAL.panel, "ALT-Z      Erase (Zap) area");
-        ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "ALT-Q      Transpose area notes up 1 semitone");
-        ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "ALT-A      Transpose area notes down 1 semitone");
-        ui_draw_text(r, 2, 31, PAL.panel_fg, PAL.panel, "Channel Mute / Solo (F2):");
-        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "ALT-M / ALT-F9   Toggle mute on current channel");
-        ui_draw_text(r, 2, 33, PAL.panel_fg, PAL.panel, "ALT-S / ALT-F10  Solo / unsolo current channel");
-        ui_draw_text(r, 2, 34, PAL.panel_fg, PAL.panel, "ALT-0            Clear all mutes");
+        ui_draw_text(r, 2, 18, PAL.panel_fg, PAL.panel, "ALT-D      Quick 16/32/64 (beat*4) area select");
+        ui_draw_text(r, 2, 19, PAL.panel_fg, PAL.panel, "ALT-B/E    Mark begin / end of area");
+        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "ALT-L      Mark channel (2x: whole pattern)");
+        ui_draw_text(r, 2, 21, PAL.panel_fg, PAL.panel, "ALT-U      Unmark area (2x: empty clipboard)");
+        ui_draw_text(r, 2, 23, PAL.panel_fg, PAL.panel, "ALT-C      Copy area to clipboard");
+        ui_draw_text(r, 2, 24, PAL.panel_fg, PAL.panel, "ALT-P      Paste non-empty fields (full pat: 0,0)");
+        ui_draw_text(r, 2, 25, PAL.panel_fg, PAL.panel, "ALT-O      Overwrite verbatim (ch/pat aligned)");
+        ui_draw_text(r, 2, 26, PAL.panel_fg, PAL.panel, "ALT-M      Mix clipboard (empty fields, echoes)");
+        ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "ALT-H      Overwrite notes/ins, keep vol/cmd");
+        ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "ALT-Y      Swap area with area at cursor");
+        ui_draw_text(r, 2, 29, PAL.panel_fg, PAL.panel, "2*ALT-Z    Erase (Zap) area");
+        ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "2*ALT-X    Erase command/infobyte from area");
+        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "ALT-Q/A    Transpose area notes +1 / -1 semitone");
+        ui_draw_text(r, 2, 33, PAL.panel_fg, PAL.panel, "ALT-V/W    Set area vol to default (W: notes only)");
+        ui_draw_text(r, 2, 34, PAL.panel_fg, PAL.panel, "ALT-S      Set area instrument to default");
+        ui_draw_text(r, 2, 35, PAL.panel_fg, PAL.panel, "ALT-I/J    Multiply area vols by 3/2 / 2/3");
+        ui_draw_text(r, 2, 36, PAL.panel_fg, PAL.panel, "ALT-F/G    Double / halve area length");
+        ui_draw_text(r, 2, 37, PAL.panel_fg, PAL.panel, "ALT-K      Slide volume linearly across area");
+        ui_draw_text(r, 2, 39, PAL.panel_fg, PAL.panel, "Global Channel Mute / Solo:");
+        ui_draw_text(r, 2, 40, PAL.panel_fg, PAL.panel, "ALT-F1..F8   Toggle channel 1..8 mute");
+        ui_draw_text(r, 2, 41, PAL.panel_fg, PAL.panel, "ALT-F9/F10   Mute / Solo current channel");
+        ui_draw_text(r, 2, 42, PAL.panel_fg, PAL.panel, "CTRL-SH-M    Unmute all channels");
         break;
     case UI_HELP_F3_F4:
         ui_draw_text(r, 2, 15, PAL.panel_fg, PAL.panel, "Quickhelp; INSTRUMENTS & LIBRARY (F3/F4)");
@@ -1529,15 +1546,17 @@ static void draw_help_page(SDL_Renderer *r, const ui_t *ui) {
         ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "CTRL-S/W   Save current / Save As");
         ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "CTRL-E/P   Export WAV / Approx length (stops play)");
         ui_draw_text(r, 2, 29, PAL.panel_fg, PAL.panel, "CTRL-SH-N  Rename song");
-        ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "CTRL-Z/Y   Undo / Redo   CTRL-Q Quit");
-        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "Quickhelp; INFO SCREEN (F5)");
-        ui_draw_text(r, 2, 33, PAL.panel_fg, PAL.panel, "LEFT/RIGHT Seek order   HOME Restart");
-        ui_draw_text(r, 2, 34, PAL.panel_dim, PAL.panel, "(Live VU/scopes scheduled for Phase 9)");
-        ui_draw_text(r, 2, 36, PAL.panel_fg, PAL.panel, "Quickhelp; CONFIG SCREEN (SF9)");
-        ui_draw_text(r, 2, 37, PAL.panel_fg, PAL.panel, "TAB        Cycle Settings / Colors / Dirs / Chords");
-        ui_draw_text(r, 2, 38, PAL.panel_fg, PAL.panel, "D          Restore default 13-color palette");
-        ui_draw_text(r, 2, 39, PAL.panel_fg, PAL.panel, "+/-        Change color brightness or chord note");
-        ui_draw_text(r, 2, 40, PAL.panel_fg, PAL.panel, "S / R      Save config INI / Restore all defaults");
+        ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "ALT-F1..8  Toggle ch 1..8 mute (Alt-F9/F10 cur)");
+        ui_draw_text(r, 2, 31, PAL.panel_fg, PAL.panel, "CT-SH-M    Unmute all   CTRL-Z/Y Undo/Redo");
+        ui_draw_text(r, 2, 32, PAL.panel_fg, PAL.panel, "CTRL-Q     Quit (confirms if dirty)");
+        ui_draw_text(r, 2, 34, PAL.panel_fg, PAL.panel, "Quickhelp; INFO SCREEN (F5)");
+        ui_draw_text(r, 2, 35, PAL.panel_fg, PAL.panel, "LEFT/RIGHT Seek order   HOME Restart");
+        ui_draw_text(r, 2, 36, PAL.panel_dim, PAL.panel, "(Live VU/scopes scheduled for Phase 9)");
+        ui_draw_text(r, 2, 38, PAL.panel_fg, PAL.panel, "Quickhelp; CONFIG SCREEN (SF9)");
+        ui_draw_text(r, 2, 39, PAL.panel_fg, PAL.panel, "TAB        Cycle Settings / Colors / Dirs / Chords");
+        ui_draw_text(r, 2, 40, PAL.panel_fg, PAL.panel, "D          Restore default 13-color palette");
+        ui_draw_text(r, 2, 41, PAL.panel_fg, PAL.panel, "+/-        Change color brightness or chord note");
+        ui_draw_text(r, 2, 42, PAL.panel_fg, PAL.panel, "S / R      Save config INI / Restore all defaults");
         break;
     }
 

@@ -472,12 +472,12 @@ static int test_pattern_editing_and_guards(void) {
     if (check(g_mock.patch_pat_calls == 1 && g_mock.load_mem_calls == 0, "note entry uses patch_pattern")) rc = 1;
     if (check(g_mock.audition_calls == 1 && g_mock.last_aud_note == 0x40 && g_mock.last_aud_ins == 1, "note entry auditions")) rc = 1;
 
-    /* Fallback to reload when patch_pattern fails */
+    /* Fallback to reload when patch_pattern fails ('1' enters ST3 note cut ^^.) */
     g_mock.fail_patch_pat = 1;
-    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    send_key(&h, SDLK_1, KMOD_NONE);
     g_mock.fail_patch_pat = 0;
     if (check(st3_doc_cell(&h.doc, 0, 1, 0)->note == ST3DOC_NOTE_CUT && g_mock.load_mem_calls == 1,
-              "note cut + reload fallback")) rc = 1;
+              "note cut '1' + reload fallback")) rc = 1;
 
     /* Effect cmd A-Z on field 3 jumps to field 4 + patch_pattern */
     int prev_patch = g_mock.patch_pat_calls;
@@ -501,22 +501,22 @@ static int test_pattern_editing_and_guards(void) {
     send_key(&h, SDLK_2, KMOD_NONE);
     if (check(c0->ins == 2 && h.ui.cur_ins == 2, "ins field syncs cur_ins")) rc = 1;
 
-    /* Delete clears active field */
-    send_key(&h, SDLK_DELETE, KMOD_NONE);
-    if (check(c0->ins == 0, "Delete clears ins field")) rc = 1;
+    /* '.' clears active field (ins) */
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    if (check(c0->ins == 0, "'.' clears ins field")) rc = 1;
 
-    /* Alt guards: mute/solo/clear must NOT enter qwerty note */
+    /* Global Alt+F1..F8, Alt+F9, Alt+F10, Ctrl+Shift+M mute/solo/clear guards */
     h.ui.cur_field = 0;
     h.ui.cur_row = 5;
     h.ui.cur_ch = 2;
-    send_key(&h, SDLK_m, KMOD_ALT);
+    send_key(&h, SDLK_F1, KMOD_ALT);
+    send_key(&h, SDLK_F8, KMOD_ALT);
     send_key(&h, SDLK_F9, KMOD_ALT);
-    send_key(&h, SDLK_s, KMOD_ALT);
     send_key(&h, SDLK_F10, KMOD_ALT);
-    send_key(&h, SDLK_0, KMOD_ALT);
-    if (check(g_mock.mute_calls == 2 && g_mock.solo_calls == 2 && g_mock.clear_mutes_calls == 1 &&
+    send_key(&h, SDLK_m, (SDL_Keymod)(KMOD_CTRL | KMOD_SHIFT));
+    if (check(g_mock.mute_calls == 3 && g_mock.solo_calls == 1 && g_mock.clear_mutes_calls == 1 &&
               st3_doc_cell(&h.doc, 0, 5, 2)->note == ST3DOC_NOTE_NONE && h.ui.cur_row == 5,
-              "Alt mute/solo/clear guards")) rc = 1;
+              "Global Alt+F1..F10 + Ctrl+Shift+M mute/solo/clear guards")) rc = 1;
 
     /* Block ops use live patch_pattern */
     int loads_before = g_mock.load_mem_calls;
@@ -532,10 +532,13 @@ static int test_pattern_editing_and_guards(void) {
     if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x41, "Alt+Q transposes +1")) rc = 1;
     send_key(&h, SDLK_a, KMOD_ALT);
     if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+A transposes -1")) rc = 1;
-    send_key(&h, SDLK_z, KMOD_ALT);
-    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == ST3DOC_NOTE_NONE, "Alt+Z clears")) rc = 1;
-    send_key(&h, SDLK_p, KMOD_ALT);
-    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+P mix paste")) rc = 1;
+    send_key(&h, SDLK_z, KMOD_ALT); /* 1st press warns */
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40 && h.ui.alt_repeat_key == SDLK_z,
+              "1st Alt+Z warns without erasing")) rc = 1;
+    send_key(&h, SDLK_z, KMOD_ALT); /* 2nd press erases */
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == ST3DOC_NOTE_NONE, "2x Alt+Z clears")) rc = 1;
+    send_key(&h, SDLK_m, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 8, 0)->note == 0x40, "Alt+M mix paste")) rc = 1;
     send_key(&h, SDLK_b, KMOD_ALT);
     send_key(&h, SDLK_u, KMOD_ALT);
     if (check(!h.ui.blk_active && g_mock.load_mem_calls == loads_before, "block ops patched live")) rc = 1;
@@ -547,11 +550,11 @@ static int test_pattern_editing_and_guards(void) {
     send_key(&h, SDLK_y, KMOD_CTRL);
     if (check(g_mock.load_mem_calls == loads_before, "Ctrl+Y live patch")) rc = 1;
 
-    /* Structural pattern ops trigger reload */
+    /* Structural pattern ops trigger reload (Ctrl+D clones pattern in Phase 8) */
     send_key(&h, SDLK_INSERT, KMOD_CTRL);
     if (check(h.doc.pat_num == 2 && h.ui.cur_pat == 1 && g_mock.load_mem_calls == loads_before + 1, "Ctrl+Ins add pat")) rc = 1;
-    send_key(&h, SDLK_d, KMOD_ALT);
-    if (check(h.doc.pat_num == 3 && h.ui.cur_pat == 2 && g_mock.load_mem_calls == loads_before + 2, "Alt+D clone pat")) rc = 1;
+    send_key(&h, SDLK_d, KMOD_CTRL);
+    if (check(h.doc.pat_num == 3 && h.ui.cur_pat == 2 && g_mock.load_mem_calls == loads_before + 2, "Ctrl+D clone pat")) rc = 1;
     send_key(&h, SDLK_LEFTBRACKET, KMOD_NONE);
     if (check(h.ui.cur_pat == 1, "[ switches pat")) rc = 1;
     send_key(&h, SDLK_RIGHT, KMOD_CTRL);
@@ -1264,6 +1267,195 @@ static int test_phase7d_setup_help_menu_and_confirms(void) {
     return rc;
 }
 
+static int test_phase8_pattern_bindings(void) {
+    harness_t h;
+    harness_init(&h);
+    st3_doc_init_adlib(&h.doc, 1, "Lead");
+    st3_doc_init_adlib(&h.doc, 2, "Bass");
+    int rc = 0;
+
+    /* Global Alt+F1..F8 from F1 screen */
+    send_key(&h, SDLK_F1, KMOD_NONE);
+    send_key(&h, SDLK_F2, KMOD_ALT);
+    if (check(g_mock.mute_calls == 1 && g_mock.last_mute_ch == 1 && h.ui.page == UI_PAGE_ORDERS,
+              "Global Alt+F2 toggles ch 2 mute from F1")) rc = 1;
+
+    send_key(&h, SDLK_F2, KMOD_NONE);
+    h.ui.cur_pat = 0; h.ui.cur_row = 0; h.ui.cur_ch = 0; h.ui.cur_field = 0;
+
+    /* Edit mask '.' clears note + masked ins/vol */
+    st3_cell_t *c0 = st3_doc_cell(&h.doc, 0, 0, 0);
+    c0->note = 0x40; c0->ins = 1; c0->vol = 20; c0->cmd = 1; c0->info = 6;
+    h.ui.edit_mask = UI_EDIT_MASK_INS | UI_EDIT_MASK_VOL;
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    if (check(c0->note == ST3DOC_NOTE_NONE && c0->ins == 0 && c0->vol == ST3DOC_VOL_NONE &&
+              c0->cmd == 1 && c0->info == 6 && h.ui.cur_row == 1,
+              "'.' clears masked fields and keeps unmasked cmd")) rc = 1;
+
+    /* Octave * / /, instrument < / >, speed { / } */
+    h.ui.base_oct = 4;
+    send_key(&h, SDLK_KP_MULTIPLY, KMOD_NONE);
+    if (check(h.ui.base_oct == 5, "* raises base_oct")) rc = 1;
+    send_key(&h, SDLK_SLASH, KMOD_NONE);
+    if (check(h.ui.base_oct == 4, "/ lowers base_oct")) rc = 1;
+    h.ui.cur_ins = 1;
+    send_key(&h, SDLK_PERIOD, KMOD_SHIFT); /* > */
+    if (check(h.ui.cur_ins == 2, "> increments cur_ins")) rc = 1;
+    send_key(&h, SDLK_COMMA, KMOD_SHIFT); /* < */
+    if (check(h.ui.cur_ins == 1, "< decrements cur_ins")) rc = 1;
+    send_key(&h, SDLK_RIGHTBRACKET, KMOD_SHIFT); /* } */
+    if (check(h.doc.init_speed == 7, "} increments speed")) rc = 1;
+    send_key(&h, SDLK_LEFTBRACKET, KMOD_SHIFT); /* { */
+    if (check(h.doc.init_speed == 6, "{ decrements speed")) rc = 1;
+
+    /* KP_PLUS/MINUS (+/-4 with Shift) pattern switch */
+    for (int i = 0; i < 5; i++) st3_doc_add_pattern(&h.doc); /* 6 patterns */
+    h.ui.cur_pat = 0;
+    send_key(&h, SDLK_KP_PLUS, KMOD_NONE);
+    if (check(h.ui.cur_pat == 1, "KP_PLUS +1 pattern")) rc = 1;
+    send_key(&h, SDLK_KP_PLUS, KMOD_SHIFT);
+    if (check(h.ui.cur_pat == 5, "Shift+KP_PLUS +4 pattern")) rc = 1;
+    send_key(&h, SDLK_KP_MINUS, KMOD_SHIFT);
+    if (check(h.ui.cur_pat == 1, "Shift+KP_MINUS -4 pattern")) rc = 1;
+    send_key(&h, SDLK_KP_MINUS, KMOD_NONE);
+    if (check(h.ui.cur_pat == 0, "KP_MINUS -1 pattern")) rc = 1;
+
+    /* Alt+0..8 skip affects Up/Down; Ctrl+Home/End move 1 row ignoring skip */
+    send_key(&h, SDLK_3, KMOD_ALT);
+    if (check(h.ui.edit_step == 3, "Alt+3 sets skip=3")) rc = 1;
+    h.ui.cur_row = 0;
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    if (check(h.ui.cur_row == 3, "Down moves by skip=3")) rc = 1;
+    send_key(&h, SDLK_END, KMOD_CTRL);
+    if (check(h.ui.cur_row == 4, "Ctrl+End moves 1 row down")) rc = 1;
+    send_key(&h, SDLK_HOME, KMOD_CTRL);
+    if (check(h.ui.cur_row == 3, "Ctrl+Home moves 1 row up")) rc = 1;
+    send_key(&h, SDLK_UP, KMOD_NONE);
+    if (check(h.ui.cur_row == 0, "Up moves by skip=3")) rc = 1;
+    send_key(&h, SDLK_1, KMOD_ALT);
+
+    /* 3-stage Home and End */
+    h.ui.cur_ch = 2; h.ui.cur_row = 5; h.ui.cur_field = 2;
+    send_key(&h, SDLK_HOME, KMOD_NONE);
+    if (check(h.ui.cur_field == 0 && h.ui.cur_row == 5 && h.ui.cur_ch == 2, "Home stage 1 -> field 0")) rc = 1;
+    send_key(&h, SDLK_HOME, KMOD_NONE);
+    if (check(h.ui.cur_field == 0 && h.ui.cur_row == 0 && h.ui.cur_ch == 2, "Home stage 2 -> row 0")) rc = 1;
+    send_key(&h, SDLK_HOME, KMOD_NONE);
+    if (check(h.ui.cur_field == 0 && h.ui.cur_row == 0 && h.ui.cur_ch == 0, "Home stage 3 -> ch 0")) rc = 1;
+
+    send_key(&h, SDLK_END, KMOD_NONE);
+    if (check(h.ui.cur_field == 4 && h.ui.cur_row == 0 && h.ui.cur_ch == 0, "End stage 1 -> field 4")) rc = 1;
+    send_key(&h, SDLK_END, KMOD_NONE);
+    if (check(h.ui.cur_field == 4 && h.ui.cur_row == 63 && h.ui.cur_ch == 0, "End stage 2 -> row 63")) rc = 1;
+    send_key(&h, SDLK_END, KMOD_NONE);
+    if (check(h.ui.cur_field == 4 && h.ui.cur_row == 63 && h.ui.cur_ch == 15, "End stage 3 -> last defined ch 15")) rc = 1;
+
+    /* Backspace reverses in polychannel mode */
+    h.ui.poly_mask = (1u << 0) | (1u << 2);
+    h.ui.cur_ch = 2; h.ui.cur_row = 5; h.ui.edit_step = 1;
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    if (check(h.ui.cur_ch == 0 && h.ui.cur_row == 4, "Backspace steps back in polychannel")) rc = 1;
+    h.ui.poly_mask = 0;
+
+    /* Enter pick-up, 4 note audition, 8 row audition */
+    h.ui.cur_ch = 0; h.ui.cur_row = 10; h.ui.cur_field = 0;
+    st3_cell_t *cp = st3_doc_cell(&h.doc, 0, 10, 0);
+    cp->note = 0x52; cp->ins = 2; cp->vol = 33; cp->cmd = 7; cp->info = 0x11;
+    st3_doc_cell(&h.doc, 0, 10, 1)->note = 0x55;
+    st3_doc_cell(&h.doc, 0, 10, 1)->ins = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.last_note == 0x52 && h.ui.cur_ins == 2 && h.ui.last_vol == 33 &&
+              h.ui.last_cmd == 7 && h.ui.last_info == 0x11, "Enter picks up defaults")) rc = 1;
+    int aud0 = g_mock.audition_calls;
+    send_key(&h, SDLK_4, KMOD_NONE);
+    if (check(g_mock.audition_calls == aud0 + 1 && h.ui.cur_row == 11, "4 auditions note and steps")) rc = 1;
+    h.ui.cur_row = 10;
+    aud0 = g_mock.audition_calls;
+    send_key(&h, SDLK_8, KMOD_NONE);
+    if (check(g_mock.audition_calls == aud0 + 2 && h.ui.cur_row == 11, "8 auditions row and steps")) rc = 1;
+
+    /* Default note playing Shift+Q..L */
+    h.ui.cur_row = 12; h.ui.cur_ch = 0; h.ui.cur_field = 0;
+    h.ui.last_note = 0x45;
+    h.ui.edit_mask = UI_EDIT_MASK_INS;
+    send_key(&h, SDLK_w, KMOD_SHIFT); /* ins 2 */
+    if (check(st3_doc_cell(&h.doc, 0, 12, 0)->note == 0x45 &&
+              st3_doc_cell(&h.doc, 0, 12, 0)->ins == 2 && h.ui.cur_row == 13,
+              "Shift+W enters last_note with ins 2")) rc = 1;
+
+    /* Chord mode Shift+Z (Major: C, E, G) + Ins/Del + ':' disable */
+    h.ui.cur_row = 20; h.ui.cur_ch = 0; h.ui.cur_field = 0;
+    send_key(&h, SDLK_z, KMOD_SHIFT);
+    if (check(h.ui.chord_idx == 0, "Shift+Z selects Major chord")) rc = 1;
+    send_key(&h, SDLK_z, KMOD_NONE); /* C-4 -> C-4, E-4, G-4 on ch 0,1,2 */
+    if (check(st3_doc_cell(&h.doc, 0, 20, 0)->note == 0x40 &&
+              st3_doc_cell(&h.doc, 0, 20, 1)->note == 0x44 &&
+              st3_doc_cell(&h.doc, 0, 20, 2)->note == 0x47,
+              "Chord mode enters C-4/E-4/G-4 across 3 channels")) rc = 1;
+    h.ui.cur_row = 20;
+    send_key(&h, SDLK_INSERT, KMOD_NONE);
+    if (check(st3_doc_cell(&h.doc, 0, 20, 0)->note == ST3DOC_NOTE_NONE &&
+              st3_doc_cell(&h.doc, 0, 21, 0)->note == 0x40 &&
+              st3_doc_cell(&h.doc, 0, 21, 2)->note == 0x47,
+              "Ins in chord mode shifts all chord channels")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    if (check(st3_doc_cell(&h.doc, 0, 20, 0)->note == 0x40 &&
+              st3_doc_cell(&h.doc, 0, 20, 2)->note == 0x47,
+              "Del in chord mode pulls all chord channels")) rc = 1;
+    send_key(&h, SDLK_SEMICOLON, KMOD_SHIFT); /* ':' */
+    if (check(h.ui.chord_idx == -1, "':' disables chord mode")) rc = 1;
+
+    /* Shift+Ins / Shift+Del affect all channels */
+    st3_doc_cell(&h.doc, 0, 20, 7)->note = 0x49;
+    h.ui.cur_row = 20;
+    send_key(&h, SDLK_INSERT, KMOD_SHIFT);
+    if (check(st3_doc_cell(&h.doc, 0, 21, 7)->note == 0x49, "Shift+Ins inserts all channels")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_SHIFT);
+    if (check(st3_doc_cell(&h.doc, 0, 20, 7)->note == 0x49, "Shift+Del deletes all channels")) rc = 1;
+
+    /* Pattern snapshot undo Ctrl+Enter / Ctrl+Backspace */
+    h.ui.cur_row = 30; h.ui.cur_ch = 0;
+    st3_doc_cell(&h.doc, 0, 30, 0)->note = 0x40;
+    send_key(&h, SDLK_RETURN, KMOD_CTRL);
+    st3_doc_cell(&h.doc, 0, 30, 0)->note = 0x5B;
+    send_key(&h, SDLK_BACKSPACE, KMOD_CTRL);
+    if (check(st3_doc_cell(&h.doc, 0, 30, 0)->note == 0x40, "Ctrl+Enter/Ctrl+Bksp snapshot undo")) rc = 1;
+
+    /* Quick area select Alt+D (16/32/64), Alt+L (ch -> pat), 2x Alt+U, 2x Alt+X */
+    h.ui.beat_rows = 4; h.ui.cur_row = 0; h.ui.cur_ch = 0;
+    send_key(&h, SDLK_d, KMOD_ALT);
+    if (check(h.ui.blk_active && h.ui.blk_r0 == 0 && h.ui.blk_r1 == 15, "Alt+D selects 16 rows")) rc = 1;
+    send_key(&h, SDLK_d, KMOD_ALT);
+    if (check(h.ui.blk_r1 == 31, "2x Alt+D selects 32 rows")) rc = 1;
+    send_key(&h, SDLK_d, KMOD_ALT);
+    if (check(h.ui.blk_r1 == 63, "3x Alt+D selects 64 rows")) rc = 1;
+    send_key(&h, SDLK_u, KMOD_ALT); /* clear before testing Alt+L ch -> pat */
+    send_key(&h, SDLK_l, KMOD_ALT);
+    if (check(h.ui.blk_r0 == 0 && h.ui.blk_r1 == 63 && h.ui.blk_c0 == 0 && h.ui.blk_c1 == 0,
+              "Alt+L selects whole channel")) rc = 1;
+    send_key(&h, SDLK_l, KMOD_ALT);
+    if (check(h.ui.blk_c0 == 0 && h.ui.blk_c1 == 31, "2x Alt+L selects whole pattern")) rc = 1;
+    send_key(&h, SDLK_c, KMOD_ALT);
+    send_key(&h, SDLK_u, KMOD_ALT);
+    if (check(!h.ui.blk_active && h.ui.clip_valid, "1st Alt+U unmarks area")) rc = 1;
+    send_key(&h, SDLK_u, KMOD_ALT);
+    if (check(!h.ui.clip_valid, "2nd Alt+U empties clipboard")) rc = 1;
+
+    st3_doc_cell(&h.doc, 0, 30, 0)->cmd = 7; st3_doc_cell(&h.doc, 0, 30, 0)->info = 0x22;
+    h.ui.cur_row = 30; h.ui.cur_ch = 0;
+    send_key(&h, SDLK_x, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 30, 0)->cmd == 7, "1st Alt+X warns without erasing")) rc = 1;
+    send_key(&h, SDLK_x, KMOD_ALT);
+    if (check(st3_doc_cell(&h.doc, 0, 30, 0)->cmd == 0 &&
+              st3_doc_cell(&h.doc, 0, 30, 0)->info == 0, "2nd Alt+X clears cmd/info")) rc = 1;
+    /* Area command auto-saved snapshot: Ctrl+Backspace restores cmd */
+    send_key(&h, SDLK_BACKSPACE, KMOD_CTRL);
+    if (check(st3_doc_cell(&h.doc, 0, 30, 0)->cmd == 7, "area cmd auto-snapshot restores")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
 int main(void) {
     if (test_global_playback_and_nav() != 0) return 1;
     if (test_pattern_editing_and_guards() != 0) return 1;
@@ -1272,6 +1464,7 @@ int main(void) {
     if (test_instruments_and_library() != 0) return 1;
     if (test_menu_save_export_and_setup() != 0) return 1;
     if (test_phase7d_setup_help_menu_and_confirms() != 0) return 1;
+    if (test_phase8_pattern_bindings() != 0) return 1;
     printf("ok\n");
     return 0;
 }
