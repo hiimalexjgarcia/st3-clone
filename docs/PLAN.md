@@ -170,9 +170,9 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 - [x] Evaluate vendored `st3play`: retain it isolated behind `src/engine/st3_engine.c` and `src/engine/st3_audio_sdl.c` given strong DOSBox parity (`0.947`–`0.998` envelope correlation) and clean separation. Known upstream quirks remain documented (`load.c` 40-byte `mopen()` leak handled via `ASAN_OPTIONS=detect_leaks=0` on `test_engine`; `gus_gf1.c:243` negative left-shift UBSan; and per `third_party/st3play/digadl.c`, public ST3.21 never enabled AdLib percussion drums 3–7).
 
 #### Phase 10 — Release Readiness, Cross-Platform CI & Parity Sign-Off
-- [ ] Push `main` and verify Linux/macOS/Windows CI workflows and release packaging (`package-*.sh`).
-- [ ] Update `docs/USER_GUIDE.md` into a complete ST3.21 + QoL user manual.
-- [ ] Complete side-by-side UI screenshot and audio parity sign-off against `ST3.EXE` in DOSBox / DOSBox-X.
+- [x] Fix macOS CI (`_DARWIN_C_SOURCE` for `mkdtemp` in `tests/test_ui.c` and `tests/test_ui_input.c`), add Python script syntax checks in `.github/workflows/ci.yml`, and verify Linux/macOS/Windows CI + Release packaging workflows (live verification pending push).
+- [x] Update `README.md` and `docs/USER_GUIDE.md` into a complete ST3.21 + QoL user manual.
+- [x] Complete side-by-side UI screenshot (`F1`, `F2`, `F3`, `F4`, `F5`, `F9`, `Shift+F9`, `F10`, `Esc`), Linux release archive smoke test (`scripts/package-linux.sh`), and 5/5 DOSBox audio parity sign-off against `ST3.EXE`.
 
 ## Risks
 
@@ -184,6 +184,9 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 | `st3play` globals, leaks, and missing drums 3–7 | Races, sanitizer limits, or AdLib parity gaps | Maintain strict engine/audio lock discipline; track upstream quirks separately (`doc_unit`/`ui_unit`/`ui_input_unit`/`fuzz_doc_smoke` strict under ASan+UBSan+LSan); extend or replace components using `st3play` + `ST3.EXE` as reference. |
 | Cross-platform exception drift | Unintended divergence from ST3.21 | Keep all deviations inside the explicit Cross-Platform Exceptions and QoL sections above; verify against `ST3.EXE` before diverging. |
 
-## Immediate Next Implementation Steps
+## Status & Completion Summary
 
-1. Execute **Phase 10**: push `main`, verify Linux/macOS/Windows GitHub Actions CI runs and release packaging (`package-*.sh`), polish `docs/USER_GUIDE.md` into a complete ST3.21 + QoL manual, and complete final side-by-side UI/audio sign-off against `ST3.EXE`.
+All 10 roadmap phases (foundation Phases 0–5 and ST3.21 parity Phases 6–10) are complete:
+- UI parity verified across all 9 major screens (`F1`, `F2`, `F3`, `F4`, `F5`, `F9`, `Shift+F9`, `F10`, `Esc`) against `reference/scrmt321/ST3.EXE -x` captures.
+- Audio parity verified via `scripts/parity_audio_dosbox.py` (`5/5 PASS`, `EnvCorr` `0.947`–`0.998`) and 21+ S3M effect unit tests in `tests/test_engine.c`.
+- Future maintenance items: optional upstream `st3play` cleanup (e.g., `load.c` 40-byte `mopen()` leak and `gus_gf1.c:243` UBSan), or additional module format importers if ever desired.

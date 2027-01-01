@@ -87,3 +87,21 @@ Observed results (2026-12-31, `build/st3-clone` vs `reference/scrmt321/ST3.EXE`)
 Notes:
 - `adlib` uses a synthetic melodic OPL2 fixture (since `tests/corpus/adlib.s3m` has an intentionally empty pattern for parser roundtrip testing).
 - `effects` and `example-smp` show elevated ZCR relative error due to SB Pro zero-order-hold/quantization differences versus `st3play`'s sinc resampling on low-level transitions; envelope timing, RMS balance, and GUS/OPL2 zero-crossing rates match closely.
+
+## Phase 10 Side-by-Side UI & Audio Parity Sign-Off
+
+Full live `Xvfb` capture pass on `build/st3-clone reference/scrmt321/ARMANI.S3M` (2026-12-31) checked against the 15 verified `ST3.EXE -x` captures above:
+
+| Screen / Check | Result | Notes |
+|---|---|---|
+| `F1` Order List & Variables | PASS | Orders `000..010`, ch `01..05` pan `5/C/A/8/A`, Init/Current globals & flags, inline `Song` box |
+| `F2` Pattern Editor | PASS | 5-ch × 32-row grid, `01: L1..05: L3` tabs, beat shading, `Skip:1 Beat:4`, edit mask `▲` |
+| `F3` Instrument List | PASS | 32-row list (`SMP`, vol, C4Spd, `TM`, `T`), green PCM waveform with loop markers, `Cut@LEnd` |
+| `F4` Instrument Library | PASS | Dual-pane 28-row browser inspecting `EXAMPLE.SMP` header name and size |
+| `F5` InfoPage (`Track-5`) | PASS | `Playing; loop:0 000/011 pat:00 row:07 00%`, VU/pan/ins red colons, all 9 modes verified in Phase 9 |
+| `F9` Status Screen | PASS | Memory breakdown (`11K` pat, `5K` smp, `1K` ins, `17K` file), engine/audio status, device selector |
+| `Shift+F9` Configuration | PASS | 13-color VGA RGB `0..63`, Settings well, dirs, 7 Editing Chords, key legend |
+| `F10` Quickhelp | PASS | Context-sensitive `PATTERN 1/3: EFFECTS` (`3/6`), zero clipping/overlap |
+| `Esc` Main Menu | PASS | 10-item beveled ST3.2 menu over `F2` with hotkey badges |
+| DOSBox Audio Parity | PASS | 5/5 cases (`armani-sbpro`, `armani-gus`, `adlib`, `effects`, `example-smp`), `EnvCorr` `0.947`–`0.998` |
+| Linux Release Package | PASS | `scripts/package-linux.sh` archive contains binary + `README.md`/`LICENSE`/`THIRD_PARTY_NOTICES.md`/`docs/`, CLI WAV smoke OK |
