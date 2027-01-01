@@ -105,6 +105,38 @@ if [ -d "$MODULES_DIR" ]; then
     found_ref_modules=1
     base="$(basename "$src")"
     rewritten="$TMP/refmod-$base"
+    compat="$("$PYTHON" -B - "$src" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'rb') as sf:
+  hdr = sf.read(96)
+if len(hdr) < 96:
+  print("header-too-short")
+elif hdr[44:48] != b'SCRM':
+  print("bad-signature")
+else:
+  ordnum, insnum, patnum = struct.unpack_from('<HHH', hdr, 32)
+  if ordnum > 256:
+    print(f"ordnum={ordnum}>256")
+  elif insnum > 99:
+    print(f"insnum={insnum}>99")
+  elif patnum > 100:
+    print(f"patnum={patnum}>100")
+  else:
+    print("ok")
+PY
+)"
+    if [ "$compat" != "ok" ]; then
+      rc_save=0
+      "$BIN" "$src" --save-s3m "$rewritten" >/dev/null 2>&1 || rc_save=$?
+      rc_rend=0
+      "$BIN" "$src" --render-wav "$TMP/reject.wav" --wav-seconds 1 --wav-rate 44100 >/dev/null 2>&1 || rc_rend=$?
+      if [ "$rc_save" -eq 0 ] || [ "$rc_save" -ge 128 ] || [ "$rc_rend" -eq 0 ] || [ "$rc_rend" -ge 128 ]; then
+        echo "FAIL reject-check $base ($compat): rc_save=$rc_save rc_rend=$rc_rend" >&2
+        exit 1
+      fi
+      echo "ok-ref-module-reject-$base ($compat)"
+      continue
+    fi
     "$BIN" "$src" --save-s3m "$rewritten" >/dev/null
     for sc in gus sbpro; do
       wava="$TMP/refmod-${base}-${sc}-a.wav"

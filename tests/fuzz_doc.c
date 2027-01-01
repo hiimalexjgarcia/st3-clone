@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     if (!f) return 0;
     if (fseek(f,0,SEEK_END)!=0){fclose(f); return 0;}
     long sz = ftell(f);
-    if (sz <= 0 || sz > 1024*1024) { fclose(f); return 0; }
+    if (sz <= 0 || sz > 4*1024*1024) { fclose(f); return 0; }
     fseek(f,0,SEEK_SET);
     uint8_t *buf = (uint8_t*)malloc((size_t)sz);
     if (!buf) { fclose(f); return 0; }
