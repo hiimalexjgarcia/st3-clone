@@ -40,6 +40,7 @@ typedef struct st3_doc {
 
 typedef struct {
     uint8_t type;
+    char filename[13];
     char name[29];
     uint8_t vol;
     uint32_t c2spd;
@@ -49,6 +50,19 @@ typedef struct {
     uint8_t flags;
     uint8_t adlib[12];
 } st3_ins_info_t;
+
+typedef struct {
+    bool has_header;
+    uint8_t type;      /* 0=unknown, 1=PCM (SCRS/WAV/RAW), 2..7=AdLib (SCRI) */
+    char name[29];
+    char format[16];   /* "SCRS", "SCRI", "WAV", "RAW" */
+    uint8_t vol;
+    uint32_t c2spd;
+    uint32_t length;
+    uint32_t lbeg;
+    uint32_t lend;
+    uint8_t flags;
+} st3_sample_header_info_t;
 
 int st3_doc_load_mem(st3_doc_t *doc, const uint8_t *data, size_t len, const char *path);
 int st3_doc_new_empty(st3_doc_t *doc);
@@ -65,6 +79,8 @@ int st3_doc_delete_pattern(st3_doc_t *doc, int pat);
 const char *st3_doc_instrument_name(const st3_doc_t *doc, int ins1);
 int st3_doc_instrument_type(const st3_doc_t *doc, int ins1);
 int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name);
+int st3_doc_set_instrument_filename(st3_doc_t *doc, int ins1, const char *filename);
+const uint8_t *st3_doc_get_pcm_ptr(const st3_doc_t *doc, int ins1, size_t *out_len);
 int st3_doc_add_instrument(st3_doc_t *doc, const char *name);
 int st3_doc_get_instrument(const st3_doc_t *doc, int ins1, st3_ins_info_t *out);
 int st3_doc_set_instrument_params(st3_doc_t *doc, int ins1, uint8_t vol, uint32_t c2spd,
@@ -75,7 +91,14 @@ int st3_doc_init_adlib(st3_doc_t *doc, int ins1, const char *name);
 int st3_doc_set_adlib_bytes(st3_doc_t *doc, int ins1, const uint8_t d00_d0b[12]);
 int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t len,
                          uint32_t c2spd, const char *name);
+int st3_doc_inspect_sample_file(const char *path, st3_sample_header_info_t *out);
 int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path);
+int st3_doc_save_sample_file(const st3_doc_t *doc, int ins1, const char *path, bool with_header);
+int st3_doc_maximize_sample(st3_doc_t *doc, int ins1, int *out_gain_pct);
+int st3_doc_flip_sample(st3_doc_t *doc, int ins1);
+int st3_doc_cut_sample_at_loop_end(st3_doc_t *doc, int ins1);
+int st3_doc_exchange_instruments(st3_doc_t *doc, int ins_a, int ins_b, bool swap_patterns);
+uint32_t st3_doc_c2spd_for_note(uint32_t cur_c2spd, uint8_t note);
 int st3_doc_set_header(st3_doc_t *doc); /* apply header/globals/flags/ultraclick/channels to data buffer */
 const char *st3_doc_channel_label(uint8_t ch_setting);
 

@@ -52,6 +52,12 @@ void ui_reset_for_module(ui_t *ui) {
     ui->ins_row = 0;
     ui->cur_ins = 1;
     ui->ins_field = 0;
+    ui->f3_zone = F3_ZONE_LIST;
+    ui->f3_col = F3_COL_NAME;
+    ui->f3_tm_ch = 0;
+    ui->f3_text_view = false;
+    ui->f3_text_scroll = 0;
+    ui->f4_return_to_f3 = false;
     ui->undo_len = 0;
     ui->undo_pos = 0;
     ui->mark_set = false;
@@ -441,4 +447,136 @@ uint8_t ui_cell_mod_warn(const st3_cell_t *c) {
         }
     }
     return warn;
+}
+
+uint8_t ui_parse_note_text(const char *s) {
+    if (!s) return ST3DOC_NOTE_NONE;
+    while (*s == ' ' || *s == '\t') s++;
+    char ch = *s++;
+    int sem = -1;
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    switch (ch) {
+    case 'C': sem = 0; break;
+    case 'D': sem = 2; break;
+    case 'E': sem = 4; break;
+    case 'F': sem = 5; break;
+    case 'G': sem = 7; break;
+    case 'A': sem = 9; break;
+    case 'B': sem = 11; break;
+    default: return ST3DOC_NOTE_NONE;
+    }
+    if (*s == '#') {
+        if (sem == 4 || sem == 11) return ST3DOC_NOTE_NONE;
+        sem++;
+        s++;
+    } else if (*s == '-') {
+        s++;
+    }
+    if (*s < '0' || *s > '7') return ST3DOC_NOTE_NONE;
+    int oct = *s++ - '0';
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s != '\0') return ST3DOC_NOTE_NONE;
+    return (uint8_t)((oct << 4) | sem);
+}
+
+int ui_adlib_param_get(const uint8_t d[12], int field) {
+    if (!d || field < 1 || field > 26) return 0;
+    if (field == 1) return (int)(d[10] & 1u);
+    if (field == 2) return (int)((d[10] >> 1) & 7u);
+    int op = (field - 3) & 1;
+    int row = (field - 3) / 2;
+    switch (row) {
+    case 0: return (int)((d[4 + op] >> 4) & 0x0Fu);
+    case 1: return (int)(d[4 + op] & 0x0Fu);
+    case 2: return 15 - (int)((d[6 + op] >> 4) & 0x0Fu);
+    case 3: return (int)(d[6 + op] & 0x0Fu);
+    case 4: return 63 - (int)(d[2 + op] & 0x3Fu);
+    case 5: return (int)(((d[2 + op] >> 7) & 1u) | ((d[2 + op] >> 5) & 2u));
+    case 6: return (int)(d[0 + op] & 0x0Fu);
+    case 7: return (int)(d[8 + op] & 0x03u);
+    case 8: return (int)((d[0 + op] >> 4) & 1u);
+    case 9: return (int)((d[0 + op] >> 5) & 1u);
+    case 10: return (int)((d[0 + op] >> 6) & 1u);
+    case 11: return (int)((d[0 + op] >> 7) & 1u);
+    default: return 0;
+    }
+}
+
+void ui_adlib_param_adjust(uint8_t d[12], int field, int delta) {
+    if (!d || field < 1 || field > 26) return;
+    int v = ui_adlib_param_get(d, field) + delta;
+    if (field == 1) {
+        if (v < 0) v = 1;
+        if (v > 1) v = 0;
+        d[10] = (uint8_t)((d[10] & ~1u) | (uint8_t)v);
+        return;
+    }
+    if (field == 2) {
+        if (v < 0) v = 0;
+        if (v > 7) v = 7;
+        d[10] = (uint8_t)((d[10] & ~0x0Eu) | (uint8_t)(v << 1));
+        return;
+    }
+    int op = (field - 3) & 1;
+    int row = (field - 3) / 2;
+    switch (row) {
+    case 0:
+        if (v < 0) v = 0;
+        if (v > 15) v = 15;
+        d[4 + op] = (uint8_t)((d[4 + op] & 0x0Fu) | (uint8_t)(v << 4));
+        break;
+    case 1:
+        if (v < 0) v = 0;
+        if (v > 15) v = 15;
+        d[4 + op] = (uint8_t)((d[4 + op] & 0xF0u) | (uint8_t)v);
+        break;
+    case 2:
+        if (v < 0) v = 0;
+        if (v > 15) v = 15;
+        d[6 + op] = (uint8_t)((d[6 + op] & 0x0Fu) | (uint8_t)((15 - v) << 4));
+        break;
+    case 3:
+        if (v < 0) v = 0;
+        if (v > 15) v = 15;
+        d[6 + op] = (uint8_t)((d[6 + op] & 0xF0u) | (uint8_t)v);
+        break;
+    case 4:
+        if (v < 0) v = 0;
+        if (v > 63) v = 63;
+        d[2 + op] = (uint8_t)((d[2 + op] & 0xC0u) | (uint8_t)(63 - v));
+        break;
+    case 5:
+        if (v < 0) v = 0;
+        if (v > 3) v = 3;
+        d[2 + op] = (uint8_t)((d[2 + op] & 0x3Fu) | (uint8_t)(((v & 1) << 7) | ((v & 2) << 5)));
+        break;
+    case 6:
+        if (v < 0) v = 0;
+        if (v > 15) v = 15;
+        d[0 + op] = (uint8_t)((d[0 + op] & 0xF0u) | (uint8_t)v);
+        break;
+    case 7:
+        if (v < 0) v = 0;
+        if (v > 3) v = 3;
+        d[8 + op] = (uint8_t)((d[8 + op] & 0xFCu) | (uint8_t)v);
+        break;
+    case 8:
+        v = (v & 1);
+        d[0 + op] = (uint8_t)((d[0 + op] & ~0x10u) | (uint8_t)(v << 4));
+        break;
+    case 9:
+        v = (v & 1);
+        d[0 + op] = (uint8_t)((d[0 + op] & ~0x20u) | (uint8_t)(v << 5));
+        break;
+    case 10:
+        v = (v & 1);
+        d[0 + op] = (uint8_t)((d[0 + op] & ~0x40u) | (uint8_t)(v << 6));
+        break;
+    case 11:
+        v = (v & 1);
+        d[0 + op] = (uint8_t)((d[0 + op] & ~0x80u) | (uint8_t)(v << 7));
+        break;
+    default:
+        break;
+    }
 }

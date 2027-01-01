@@ -828,6 +828,156 @@ static int test_header_opts_and_channels(void) {
     return rc;
 }
 
+static int test_scrs_scri_and_sample_tools(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    int rc = 0;
+
+    /* Quiet PCM sample (amplitude +/-32 around 128) with loop */
+    uint8_t pcm[64];
+    for (int i = 0; i < 64; i++) {
+        pcm[i] = (uint8_t)((i & 1) ? (128 + 32) : (128 - 32));
+    }
+    if (st3_doc_load_pcm_mem(&doc, 1, pcm, sizeof(pcm), 11025u, "LoopBass") != 0 ||
+        st3_doc_set_instrument_filename(&doc, 1, "BASS.SMP") != 0 ||
+        st3_doc_set_instrument_params(&doc, 1, 50u, 11025u, 8u, 40u, 1u) != 0) {
+        fprintf(stderr, "scrs setup failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    char smp_path[260], raw_path[260], s3i_path[260];
+    if (make_temp_path(smp_path) != 0 || make_temp_path(raw_path) != 0 || make_temp_path(s3i_path) != 0) {
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    /* Save SCRS with header + inspect + reload into slot 2 */
+    if (st3_doc_save_sample_file(&doc, 1, smp_path, true) != 0) {
+        fprintf(stderr, "save SCRS failed\n"); rc = 1; goto done;
+    }
+    st3_sample_header_info_t hdr;
+    if (st3_doc_inspect_sample_file(smp_path, &hdr) != 0 ||
+        !hdr.has_header || hdr.type != 1u || strcmp(hdr.format, "SCRS") != 0 ||
+        strcmp(hdr.name, "LoopBass") != 0 || hdr.vol != 50u || hdr.c2spd != 11025u ||
+        hdr.lbeg != 8u || hdr.lend != 40u || (hdr.flags & 1u) != 1u) {
+        fprintf(stderr, "inspect SCRS mismatch\n"); rc = 1; goto done;
+    }
+    if (st3_doc_load_sample_file(&doc, 2, smp_path) != 0) {
+        fprintf(stderr, "reload SCRS failed\n"); rc = 1; goto done;
+    }
+    st3_ins_info_t info;
+    if (st3_doc_get_instrument(&doc, 2, &info) != 0 ||
+        info.type != 1u || strcmp(info.name, "LoopBass") != 0 || strcmp(info.filename, "BASS.SMP") != 0 ||
+        info.vol != 50u || info.c2spd != 11025u || info.lbeg != 8u || info.lend != 40u ||
+        (info.flags & 1u) != 1u || info.length != 64u) {
+        fprintf(stderr, "SCRS roundtrip info mismatch\n"); rc = 1; goto done;
+    }
+    size_t plen = 0;
+    const uint8_t *pptr = st3_doc_get_pcm_ptr(&doc, 2, &plen);
+    if (!pptr || plen != 64u || memcmp(pptr, pcm, 64u) != 0) {
+        fprintf(stderr, "SCRS PCM roundtrip mismatch\n"); rc = 1; goto done;
+    }
+
+    /* Save raw (no header) + inspect RAW */
+    if (st3_doc_save_sample_file(&doc, 1, raw_path, false) != 0) {
+        fprintf(stderr, "save raw failed\n"); rc = 1; goto done;
+    }
+    if (st3_doc_inspect_sample_file(raw_path, &hdr) != 0 ||
+        hdr.has_header || strcmp(hdr.format, "RAW") != 0 || hdr.length != 64u) {
+        fprintf(stderr, "inspect RAW mismatch\n"); rc = 1; goto done;
+    }
+
+    /* Save & reload SCRI AdLib instrument */
+    if (st3_doc_init_adlib(&doc, 3, "FMBell") != 0 ||
+        st3_doc_set_instrument_filename(&doc, 3, "BELL.S3I") != 0) {
+        fprintf(stderr, "SCRI setup failed\n"); rc = 1; goto done;
+    }
+    uint8_t patch[12] = {0x21, 0x22, 0x05, 0x01, 0xF2, 0xE3, 0x34, 0x45, 0x01, 0x02, 0x07, 0x00};
+    st3_doc_set_adlib_bytes(&doc, 3, patch);
+    if (st3_doc_save_sample_file(&doc, 3, s3i_path, true) != 0 ||
+        st3_doc_inspect_sample_file(s3i_path, &hdr) != 0 ||
+        !hdr.has_header || hdr.type != 2u || strcmp(hdr.format, "SCRI") != 0 ||
+        strcmp(hdr.name, "FMBell") != 0) {
+        fprintf(stderr, "save/inspect SCRI mismatch\n"); rc = 1; goto done;
+    }
+    if (st3_doc_load_sample_file(&doc, 5, s3i_path) != 0 || doc.ins_num != 5 ||
+        st3_doc_get_instrument(&doc, 5, &info) != 0 ||
+        info.type != 2u || strcmp(info.name, "FMBell") != 0 || strcmp(info.filename, "BELL.S3I") != 0 ||
+        memcmp(info.adlib, patch, 12) != 0) {
+        fprintf(stderr, "reload SCRI auto-grow mismatch\n"); rc = 1; goto done;
+    }
+
+    /* Maximize sample: scales 32 -> 127, second call returns 0 */
+    int gain = 0;
+    if (st3_doc_maximize_sample(&doc, 1, &gain) != 1 || gain <= 100) {
+        fprintf(stderr, "maximize expected >100%%, got %d\n", gain); rc = 1; goto done;
+    }
+    pptr = st3_doc_get_pcm_ptr(&doc, 1, &plen);
+    if (!pptr || pptr[0] != 1u || pptr[1] != 255u) {
+        fprintf(stderr, "maximize peak mismatch: %u %u\n", pptr ? pptr[0] : 0, pptr ? pptr[1] : 0);
+        rc = 1; goto done;
+    }
+    if (st3_doc_maximize_sample(&doc, 1, &gain) != 0) {
+        fprintf(stderr, "second maximize should return 0\n"); rc = 1; goto done;
+    }
+
+    /* Flip sample: single flip XORs 0x80, double flip is identity */
+    uint8_t orig0 = pptr[0];
+    if (st3_doc_flip_sample(&doc, 1) != 0) { rc = 1; goto done; }
+    pptr = st3_doc_get_pcm_ptr(&doc, 1, &plen);
+    if (!pptr || pptr[0] != (uint8_t)(orig0 ^ 0x80u)) {
+        fprintf(stderr, "flip single mismatch\n"); rc = 1; goto done;
+    }
+    if (st3_doc_flip_sample(&doc, 1) != 0) { rc = 1; goto done; }
+    pptr = st3_doc_get_pcm_ptr(&doc, 1, &plen);
+    if (!pptr || pptr[0] != orig0) {
+        fprintf(stderr, "flip double mismatch\n"); rc = 1; goto done;
+    }
+
+    /* Cut sample at loop end (40 < 64); rejects when loop off */
+    if (st3_doc_cut_sample_at_loop_end(&doc, 2) != 0 ||
+        st3_doc_get_instrument(&doc, 2, &info) != 0 || info.length != 40u) {
+        fprintf(stderr, "cut at loop end failed\n"); rc = 1; goto done;
+    }
+    st3_doc_set_instrument_params(&doc, 2, info.vol, info.c2spd, info.lbeg, info.lend, 0u);
+    if (st3_doc_cut_sample_at_loop_end(&doc, 2) == 0) {
+        fprintf(stderr, "expected cut failure when loop off\n"); rc = 1; goto done;
+    }
+
+    /* Exchange (no pattern swap) vs Swap (pattern swap + auto-grow past ins_num) */
+    st3_doc_cell(&doc, 0, 0, 0)->ins = 1;
+    st3_doc_cell(&doc, 0, 1, 0)->ins = 3;
+    if (st3_doc_exchange_instruments(&doc, 1, 3, false) != 0 ||
+        st3_doc_get_instrument(&doc, 1, &info) != 0 || strcmp(info.name, "FMBell") != 0 ||
+        st3_doc_get_instrument(&doc, 3, &info) != 0 || strcmp(info.name, "LoopBass") != 0 ||
+        st3_doc_cell(&doc, 0, 0, 0)->ins != 1 || st3_doc_cell(&doc, 0, 1, 0)->ins != 3) {
+        fprintf(stderr, "exchange without pattern swap mismatch\n"); rc = 1; goto done;
+    }
+    if (st3_doc_exchange_instruments(&doc, 1, 7, true) != 0 || doc.ins_num != 7 ||
+        st3_doc_get_instrument(&doc, 7, &info) != 0 || strcmp(info.name, "FMBell") != 0 ||
+        st3_doc_cell(&doc, 0, 0, 0)->ins != 7) {
+        fprintf(stderr, "swap with pattern remap + auto-grow mismatch\n"); rc = 1; goto done;
+    }
+
+    /* C4Spd note math */
+    uint32_t c4 = st3_doc_c2spd_for_note(8363u, 0x40);
+    uint32_t c5 = st3_doc_c2spd_for_note(8363u, 0x50);
+    uint32_t c3 = st3_doc_c2spd_for_note(8363u, 0x30);
+    uint32_t a4 = st3_doc_c2spd_for_note(8363u, 0x49);
+    if (c4 != 8363u || c5 != 16726u || c3 != 4181u || a4 < 14080u || a4 > 14105u) {
+        fprintf(stderr, "c2spd_for_note mismatch: c4=%u c5=%u c3=%u a4=%u\n", c4, c5, c3, a4);
+        rc = 1;
+    }
+
+done:
+    remove(smp_path);
+    remove(raw_path);
+    remove(s3i_path);
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_encode_decode_empty() != 0) return 1;
     if (test_cell_sentinels_roundtrip() != 0) return 1;
@@ -841,6 +991,7 @@ int main(void) {
     if (test_clear_and_delete_instrument() != 0) return 1;
     if (test_save_file_in_place_path() != 0) return 1;
     if (test_header_opts_and_channels() != 0) return 1;
+    if (test_scrs_scri_and_sample_tools() != 0) return 1;
     printf("ok\n");
     return 0;
 }

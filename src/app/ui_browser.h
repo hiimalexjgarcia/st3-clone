@@ -18,6 +18,12 @@ typedef struct {
     char name[UI_BROWSER_NAME_MAX];
     bool is_dir;
     uint32_t size;
+    bool has_hdr;
+    uint8_t ins_type;
+    char ins_title[29];
+    char ins_format[8];
+    uint8_t ins_vol;
+    uint32_t ins_c2spd;
 } ui_browser_entry_t;
 
 typedef struct {
@@ -35,6 +41,7 @@ void ui_browser_init(ui_browser_t *b, int mode, const char *start_dir);
 int ui_browser_refresh(ui_browser_t *b);
 void ui_browser_move(ui_browser_t *b, int delta, int visible_rows);
 int ui_browser_parent(ui_browser_t *b);
+int ui_browser_chdir(ui_browser_t *b, const char *dir_path);
 /* Returns 0 on directory change, 1 when a regular file is selected (path written to out_file), -1 on error. */
 int ui_browser_enter(ui_browser_t *b, char *out_file, size_t out_cap);
 

@@ -8,7 +8,7 @@
 #define UI_ROWS 50
 #define UI_CW 8
 #define UI_CH 8
-#define UI_LIB_VISIBLE_ROWS 24
+#define UI_LIB_VISIBLE_ROWS 28
 #define UI_DIALOG_VISIBLE_ROWS 22
 
 /* CP437 box-drawing, block, shade, arrow, and punctuation glyph bytes */

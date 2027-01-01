@@ -34,6 +34,17 @@
 #define UI_MOD_WARN_VOL  0x04u
 #define UI_MOD_WARN_CMD  0x08u
 
+#define F3_ZONE_LIST   0
+#define F3_ZONE_SUBWIN 1
+
+#define F3_COL_NAME  0
+#define F3_COL_TYPE  1
+#define F3_COL_VOL   2
+#define F3_COL_C4SPD 3
+#define F3_COL_TM    4
+#define F3_COL_T     5
+#define F3_COL_COUNT 6
+
 typedef struct {
     const char *name;
     const char *key;
@@ -70,7 +81,13 @@ typedef struct {
     bool mod_edit_mode;
     int ins_row; /* F3 instrument list cursor */
     int cur_ins; /* 1-based active instrument for F2 auto-fill / F4 target */
-    int ins_field; /* F3 editor field */
+    int ins_field; /* F3 subwindow editor field */
+    int f3_zone;
+    int f3_col;
+    int f3_tm_ch;
+    bool f3_text_view;
+    int f3_text_scroll;
+    bool f4_return_to_f3;
     int base_oct;
     int edit_step;
     bool hex_high;
@@ -96,8 +113,12 @@ typedef struct {
     bool input_skip_text;
     char input_buf[256];
     char input_prompt[64];
-    int input_kind; /* 1=saveas,2=songname,3=insname,4=load,5=exportwav,6=beatrows */
+    /* input_kind: 1=saveas, 2=songname, 3=insname, 4=load, 5=exportwav,
+     * 6=beatrows, 7=ins_filename, 8=save_ins_hdr, 9=save_ins_raw,
+     * 10=lib_chdir, 11=exchange_ins, 12=swap_ins, 13=c4spd_note, 14=ins_num */
+    int input_kind;
     int input_ins;
+    int input_sub; /* 0=vol, 1=c2spd, 2=lbeg, 3=lend for input_kind==14 */
     char notice[128];
     bool mark_set;
     int mark_pat;
@@ -128,5 +149,8 @@ void ui_sync_pattern_scroll(ui_t *ui);
 int ui_toggle_stationary(ui_t *ui);
 void ui_reset_stationary(ui_t *ui);
 uint8_t ui_cell_mod_warn(const st3_cell_t *c);
+uint8_t ui_parse_note_text(const char *s);
+int ui_adlib_param_get(const uint8_t d[12], int field);
+void ui_adlib_param_adjust(uint8_t d[12], int field, int delta);
 
 #endif

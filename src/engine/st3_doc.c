@@ -538,6 +538,55 @@ int st3_doc_set_instrument_name(st3_doc_t *doc, int ins1, const char *name) {
     return 0;
 }
 
+int st3_doc_set_instrument_filename(st3_doc_t *doc, int ins1, const char *filename) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 13u > doc->len) return -1;
+    memset(doc->data + off + 1u, 0, 12u);
+    if (filename) {
+        for (size_t i = 0; i < 12u && filename[i] != '\0'; i++) {
+            doc->data[off + 1u + i] = (uint8_t)filename[i];
+        }
+    }
+    doc->dirty = true;
+    return 0;
+}
+
+static uint8_t *get_pcm_mut(st3_doc_t *doc, int ins1, size_t *out_len) {
+    if (out_len) *out_len = 0;
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return NULL;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return NULL;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return NULL;
+    const uint8_t *ib = doc->data + off;
+    if (ib[0] != 1) return NULL;
+    uint32_t smem = ((uint32_t)ib[13] << 16) | (uint32_t)rd16(ib + 14);
+    if (smem == 0) return NULL;
+    size_t soff = (size_t)smem * 16u;
+    if (soff >= doc->len) return NULL;
+    size_t avail = doc->len - soff;
+    size_t slen = (size_t)rd32(ib + 16);
+    if (slen > avail) slen = avail;
+    if (slen == 0) return NULL;
+    if (out_len) *out_len = slen;
+    return doc->data + soff;
+}
+
+const uint8_t *st3_doc_get_pcm_ptr(const st3_doc_t *doc, int ins1, size_t *out_len) {
+    return get_pcm_mut((st3_doc_t *)doc, ins1, out_len);
+}
+
+static int ensure_ins_slot(st3_doc_t *doc, int ins1) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > ST3DOC_MAX_INS) return -1;
+    while ((int)doc->ins_num < ins1) {
+        if (st3_doc_add_instrument(doc, "") < 0) return -1;
+    }
+    return 0;
+}
+
 static uint32_t clamp_c2spd(uint32_t c2spd) {
     if (c2spd < 1000u) return 1000u;
     if (c2spd > 65535u) return 65535u;
@@ -582,6 +631,8 @@ int st3_doc_get_instrument(const st3_doc_t *doc, int ins1, st3_ins_info_t *out) 
     if (off + 80u > doc->len) return -1;
     const uint8_t *ib = doc->data + off;
     out->type = ib[0];
+    memcpy(out->filename, ib + 1u, 12u);
+    out->filename[12] = '\0';
     memcpy(out->name, ib + 0x30u, 28u);
     out->name[28] = '\0';
     out->vol = ib[28];
@@ -667,10 +718,7 @@ int st3_doc_init_adlib(st3_doc_t *doc, int ins1, const char *name) {
     };
     if (!doc || !doc->data || ins1 < 1) return -1;
     const char *final_name = (name && name[0]) ? name : "AdLib Synth";
-    if (ins1 == (int)doc->ins_num + 1) {
-        if (st3_doc_add_instrument(doc, final_name) != ins1) return -1;
-    }
-    if (ins1 > doc->ins_num) return -1;
+    if (ensure_ins_slot(doc, ins1) != 0) return -1;
     uint16_t pp = doc->ins_ptr[ins1 - 1];
     if (pp == 0) return -1;
     size_t off = (size_t)pp * 16u;
@@ -717,10 +765,7 @@ int st3_doc_load_pcm_mem(st3_doc_t *doc, int ins1, const uint8_t *pcm_u8, size_t
     } else {
         snprintf(kept_name, sizeof(kept_name), "Sample");
     }
-    if (ins1 == (int)doc->ins_num + 1) {
-        if (st3_doc_add_instrument(doc, kept_name) != ins1) return -1;
-    }
-    if (ins1 > doc->ins_num) return -1;
+    if (ensure_ins_slot(doc, ins1) != 0) return -1;
 
     size_t hdr_align = (16u - (doc->len % 16u)) % 16u;
     size_t hdr_off = doc->len + hdr_align;
@@ -769,6 +814,91 @@ static void extract_basename28(const char *path, char out[29]) {
     snprintf(out, 29u, "%.28s", base);
 }
 
+int st3_doc_inspect_sample_file(const char *path, st3_sample_header_info_t *out) {
+    if (!path || !path[0] || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); return -1; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+    uint8_t buf[4096];
+    size_t to_read = (size_t)sz < sizeof(buf) ? (size_t)sz : sizeof(buf);
+    size_t nread = to_read ? fread(buf, 1, to_read, f) : 0;
+    fclose(f);
+
+    if (nread >= 80u && memcmp(buf + 0x4Cu, "SCRS", 4) == 0 && buf[0] == 1u) {
+        out->has_header = true;
+        out->type = 1u;
+        strcpy(out->format, "SCRS");
+        memcpy(out->name, buf + 0x30u, 28u);
+        out->name[28] = '\0';
+        out->vol = buf[28];
+        out->c2spd = rd32(buf + 32);
+        out->length = rd32(buf + 16);
+        out->lbeg = rd32(buf + 20);
+        out->lend = rd32(buf + 24);
+        out->flags = buf[31];
+        return 0;
+    }
+    if (nread >= 80u && memcmp(buf + 0x4Cu, "SCRI", 4) == 0 && buf[0] >= 2u && buf[0] <= 7u) {
+        out->has_header = true;
+        out->type = buf[0];
+        strcpy(out->format, "SCRI");
+        memcpy(out->name, buf + 0x30u, 28u);
+        out->name[28] = '\0';
+        out->vol = buf[28];
+        out->c2spd = rd32(buf + 32);
+        return 0;
+    }
+    if (nread >= 44u && memcmp(buf, "RIFF", 4) == 0 && memcmp(buf + 8, "WAVE", 4) == 0) {
+        bool have_fmt = false, have_data = false;
+        uint16_t audio_fmt = 0, channels = 0, bits = 0;
+        uint32_t sample_rate = 8363u, data_len = 0;
+        size_t pos = 12u;
+        while (pos + 8u <= nread) {
+            const uint8_t *cid = buf + pos;
+            uint32_t csz = rd32(buf + pos + 4u);
+            pos += 8u;
+            if (memcmp(cid, "fmt ", 4) == 0 && csz >= 16u && pos + 16u <= nread) {
+                audio_fmt = rd16(buf + pos);
+                channels = rd16(buf + pos + 2u);
+                sample_rate = rd32(buf + pos + 4u);
+                bits = rd16(buf + pos + 14u);
+                have_fmt = true;
+            } else if (memcmp(cid, "data", 4) == 0) {
+                data_len = csz;
+                have_data = true;
+                break;
+            }
+            size_t step = (size_t)csz + ((size_t)csz & 1u);
+            if (step > nread - pos) break;
+            pos += step;
+        }
+        if (have_fmt && have_data && audio_fmt == 1 && (channels == 1 || channels == 2) && (bits == 8 || bits == 16)) {
+            uint32_t bps = (uint32_t)(bits / 8u) * (uint32_t)channels;
+            uint32_t frames = bps ? (data_len / bps) : 0u;
+            if (frames > 64000u) frames = 64000u;
+            out->has_header = true;
+            out->type = 1u;
+            strcpy(out->format, "WAV");
+            out->vol = 64u;
+            out->c2spd = clamp_c2spd(sample_rate);
+            out->length = frames;
+            return 0;
+        }
+    }
+
+    out->has_header = false;
+    out->type = 1u;
+    strcpy(out->format, "RAW");
+    out->vol = 64u;
+    out->c2spd = 8363u;
+    out->length = (sz > 64000L) ? 64000u : (uint32_t)sz;
+    return 0;
+}
+
 int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path) {
     if (!doc || !doc->data || !path || !path[0] || ins1 < 1) return -1;
     FILE *f = fopen(path, "rb");
@@ -786,6 +916,78 @@ int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path) {
     extract_basename28(path, base);
 
     size_t flen = (size_t)sz;
+    if (flen >= 80u && memcmp(buf + 0x4Cu, "SCRS", 4) == 0 && buf[0] == 1u) {
+        uint32_t smem = ((uint32_t)buf[13] << 16) | (uint32_t)rd16(buf + 14);
+        size_t soff = (smem != 0 && (size_t)smem * 16u >= 80u && (size_t)smem * 16u < flen)
+                    ? (size_t)smem * 16u : 80u;
+        size_t avail = flen - soff;
+        uint32_t raw_len = rd32(buf + 16);
+        uint32_t lbeg = rd32(buf + 20);
+        uint32_t lend = rd32(buf + 24);
+        uint8_t vol = buf[28] > 64u ? 64u : buf[28];
+        uint8_t sflags = buf[31];
+        uint32_t c2spd = clamp_c2spd(rd32(buf + 32));
+        bool is16 = (sflags & 4u) != 0;
+        bool is_st = (sflags & 2u) != 0;
+        size_t bpc = is16 ? 2u : 1u;
+        size_t denom = bpc * (is_st ? 2u : 1u);
+        size_t max_frames = avail / denom;
+        size_t frames = raw_len;
+        if (frames > max_frames) frames = max_frames;
+        if (frames > 64000u) frames = 64000u;
+        if (frames == 0) { free(buf); return -1; }
+
+        uint8_t *pcm = (uint8_t *)malloc(frames);
+        if (!pcm) { free(buf); return -1; }
+        const uint8_t *src = buf + soff;
+        size_t r_off = (is_st && (size_t)raw_len <= max_frames) ? ((size_t)raw_len * bpc) : (frames * bpc);
+        for (size_t i = 0; i < frames; i++) {
+            if (!is16) {
+                if (!is_st) pcm[i] = src[i];
+                else pcm[i] = (uint8_t)(((unsigned)src[i] + (unsigned)src[r_off + i]) / 2u);
+            } else {
+                if (!is_st) {
+                    pcm[i] = (uint8_t)((rd16(src + i * 2u) >> 8) ^ 0x80u);
+                } else {
+                    int32_t l = (int16_t)rd16(src + i * 2u);
+                    int32_t r = (int16_t)rd16(src + r_off + i * 2u);
+                    int32_t avg = (l + r) / 2;
+                    pcm[i] = (uint8_t)((((uint32_t)(uint16_t)(int16_t)avg) >> 8) ^ 0x80u);
+                }
+            }
+        }
+        char sname[29], fname[13];
+        memcpy(sname, buf + 0x30u, 28u);
+        sname[28] = '\0';
+        memcpy(fname, buf + 1u, 12u);
+        fname[12] = '\0';
+        int rc = st3_doc_load_pcm_mem(doc, ins1, pcm, frames, c2spd, sname[0] ? sname : base);
+        free(pcm);
+        free(buf);
+        if (rc == 0) {
+            st3_doc_set_instrument_params(doc, ins1, vol, c2spd, lbeg, lend, sflags & 1u);
+            st3_doc_set_instrument_filename(doc, ins1, fname[0] ? fname : base);
+        }
+        return rc;
+    }
+
+    if (flen >= 80u && memcmp(buf + 0x4Cu, "SCRI", 4) == 0 && buf[0] >= 2u && buf[0] <= 7u) {
+        if (ensure_ins_slot(doc, ins1) != 0) { free(buf); return -1; }
+        uint16_t pp = doc->ins_ptr[ins1 - 1];
+        if (pp == 0) { free(buf); return -1; }
+        size_t off = (size_t)pp * 16u;
+        if (off + 80u > doc->len) { free(buf); return -1; }
+        memcpy(doc->data + off, buf, 80u);
+        doc->data[off + 13u] = 0;
+        doc->data[off + 14u] = 0;
+        doc->data[off + 15u] = 0;
+        memcpy(doc->data + off + 0x4Cu, "SCRI", 4);
+        free(buf);
+        if (st3_doc_write_back(doc) != 0) return -1;
+        doc->dirty = true;
+        return 0;
+    }
+
     if (flen >= 12u && memcmp(buf, "RIFF", 4) == 0 && memcmp(buf + 8, "WAVE", 4) == 0) {
         bool have_fmt = false, have_data = false;
         uint16_t audio_fmt = 0, channels = 0, bits = 0;
@@ -858,6 +1060,161 @@ int st3_doc_load_sample_file(st3_doc_t *doc, int ins1, const char *path) {
     free(pcm);
     free(buf);
     return rc;
+}
+
+int st3_doc_save_sample_file(const st3_doc_t *doc, int ins1, const char *path, bool with_header) {
+    if (!doc || !doc->data || !path || !path[0] || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    st3_ins_info_t info;
+    if (st3_doc_get_instrument(doc, ins1, &info) != 0) return -1;
+    if (info.type == 0) return -1;
+
+    if (with_header && info.type >= 2u && info.type <= 7u) {
+        uint16_t pp = doc->ins_ptr[ins1 - 1];
+        size_t off = (size_t)pp * 16u;
+        if (pp == 0 || off + 80u > doc->len) return -1;
+        uint8_t hdr[80];
+        memcpy(hdr, doc->data + off, 80u);
+        hdr[13] = 0; hdr[14] = 0; hdr[15] = 0;
+        memcpy(hdr + 0x4Cu, "SCRI", 4);
+        FILE *f = fopen(path, "wb");
+        if (!f) return -1;
+        bool ok = (fwrite(hdr, 1, 80u, f) == 80u);
+        if (fclose(f) != 0) ok = false;
+        return ok ? 0 : -1;
+    }
+
+    if (info.type != 1u) return -1;
+    size_t pcm_len = 0;
+    const uint8_t *pcm = st3_doc_get_pcm_ptr(doc, ins1, &pcm_len);
+    if (!with_header && (!pcm || pcm_len == 0)) return -1;
+
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    bool ok = true;
+    if (with_header) {
+        uint8_t hdr[80];
+        memset(hdr, 0, sizeof(hdr));
+        hdr[0] = 1u;
+        for (size_t i = 0; i < 12u && info.filename[i] != '\0'; i++) hdr[1u + i] = (uint8_t)info.filename[i];
+        hdr[13] = 0;
+        wr16(hdr + 14, 5u); /* offset 80 */
+        wr32(hdr + 16, (uint32_t)pcm_len);
+        wr32(hdr + 20, info.lbeg <= pcm_len ? info.lbeg : (uint32_t)pcm_len);
+        wr32(hdr + 24, info.lend <= pcm_len ? info.lend : (uint32_t)pcm_len);
+        hdr[28] = info.vol;
+        hdr[31] = info.flags & 1u;
+        wr32(hdr + 32, info.c2spd);
+        for (size_t i = 0; i < 28u && info.name[i] != '\0'; i++) hdr[0x30u + i] = (uint8_t)info.name[i];
+        memcpy(hdr + 0x4Cu, "SCRS", 4);
+        if (fwrite(hdr, 1, 80u, f) != 80u) ok = false;
+    }
+    if (ok && pcm && pcm_len > 0) {
+        if (doc->data[0x2A] == 1u) {
+            uint8_t tmp[512];
+            size_t pos = 0;
+            while (pos < pcm_len && ok) {
+                size_t chunk = pcm_len - pos;
+                if (chunk > sizeof(tmp)) chunk = sizeof(tmp);
+                for (size_t i = 0; i < chunk; i++) tmp[i] = (uint8_t)(pcm[pos + i] ^ 0x80u);
+                if (fwrite(tmp, 1, chunk, f) != chunk) ok = false;
+                pos += chunk;
+            }
+        } else {
+            if (fwrite(pcm, 1, pcm_len, f) != pcm_len) ok = false;
+        }
+    }
+    if (fclose(f) != 0) ok = false;
+    return ok ? 0 : -1;
+}
+
+int st3_doc_maximize_sample(st3_doc_t *doc, int ins1, int *out_gain_pct) {
+    if (out_gain_pct) *out_gain_pct = 100;
+    size_t len = 0;
+    uint8_t *pcm = get_pcm_mut(doc, ins1, &len);
+    if (!pcm || len == 0) return -1;
+    bool is_signed = (doc->data[0x2A] == 1u);
+    int max_abs = 0;
+    for (size_t i = 0; i < len; i++) {
+        int s = is_signed ? (int)(int8_t)pcm[i] : ((int)pcm[i] - 128);
+        int a = s < 0 ? -s : s;
+        if (a > max_abs) max_abs = a;
+    }
+    if (max_abs == 0 || max_abs >= 127) return 0;
+    for (size_t i = 0; i < len; i++) {
+        int s = is_signed ? (int)(int8_t)pcm[i] : ((int)pcm[i] - 128);
+        int s2 = (s * 127) / max_abs;
+        if (s2 < -128) s2 = -128;
+        if (s2 > 127) s2 = 127;
+        pcm[i] = is_signed ? (uint8_t)(int8_t)s2 : (uint8_t)(s2 + 128);
+    }
+    if (out_gain_pct) *out_gain_pct = (127 * 100) / max_abs;
+    doc->dirty = true;
+    return 1;
+}
+
+int st3_doc_flip_sample(st3_doc_t *doc, int ins1) {
+    size_t len = 0;
+    uint8_t *pcm = get_pcm_mut(doc, ins1, &len);
+    if (!pcm || len == 0) return -1;
+    for (size_t i = 0; i < len; i++) pcm[i] ^= 0x80u;
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_cut_sample_at_loop_end(st3_doc_t *doc, int ins1) {
+    if (!doc || !doc->data || ins1 < 1 || ins1 > doc->ins_num) return -1;
+    uint16_t pp = doc->ins_ptr[ins1 - 1];
+    if (pp == 0) return -1;
+    size_t off = (size_t)pp * 16u;
+    if (off + 80u > doc->len) return -1;
+    uint8_t *ib = doc->data + off;
+    if (ib[0] != 1u || (ib[31] & 1u) == 0) return -1;
+    uint32_t len = rd32(ib + 16);
+    uint32_t lend = rd32(ib + 24);
+    if (lend == 0 || lend >= len) return -1;
+    wr32(ib + 16, lend);
+    if (st3_doc_write_back(doc) != 0) return -1;
+    doc->dirty = true;
+    return 0;
+}
+
+int st3_doc_exchange_instruments(st3_doc_t *doc, int ins_a, int ins_b, bool swap_patterns) {
+    if (!doc || !doc->data) return -1;
+    if (ins_a < 1 || ins_a > ST3DOC_MAX_INS || ins_b < 1 || ins_b > ST3DOC_MAX_INS) return -1;
+    if (ins_a == ins_b) return 0;
+    int max_ins = ins_a > ins_b ? ins_a : ins_b;
+    if (ensure_ins_slot(doc, max_ins) != 0) return -1;
+    uint16_t tmp = doc->ins_ptr[ins_a - 1];
+    doc->ins_ptr[ins_a - 1] = doc->ins_ptr[ins_b - 1];
+    doc->ins_ptr[ins_b - 1] = tmp;
+    if (swap_patterns && doc->patterns) {
+        size_t total = (size_t)doc->pat_num * 64u * 32u;
+        uint8_t a = (uint8_t)ins_a;
+        uint8_t b = (uint8_t)ins_b;
+        for (size_t i = 0; i < total; i++) {
+            if (doc->patterns[i].ins == a) doc->patterns[i].ins = b;
+            else if (doc->patterns[i].ins == b) doc->patterns[i].ins = a;
+        }
+    }
+    if (st3_doc_write_back(doc) != 0) return -1;
+    doc->dirty = true;
+    return 0;
+}
+
+uint32_t st3_doc_c2spd_for_note(uint32_t cur_c2spd, uint8_t note) {
+    static const uint32_t PERIODS[12] = {
+        1712u, 1616u, 1524u, 1440u, 1356u, 1280u, 1208u, 1140u, 1076u, 1016u, 960u, 907u
+    };
+    uint32_t base = clamp_c2spd(cur_c2spd);
+    uint8_t oct = (uint8_t)(note >> 4);
+    uint8_t sem = (uint8_t)(note & 0x0Fu);
+    if (oct > 7u || sem > 11u) return base;
+    uint64_t num = (uint64_t)base * 1712u * (1ULL << oct);
+    uint64_t den = (uint64_t)PERIODS[sem] * 16u;
+    uint64_t spd = num / den;
+    if (spd < 1000u) return 1000u;
+    if (spd > 65535u) return 65535u;
+    return (uint32_t)spd;
 }
 
 int st3_doc_set_header(st3_doc_t *doc) {

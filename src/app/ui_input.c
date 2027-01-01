@@ -26,6 +26,24 @@ static void prompt_open(ui_t *ui, int kind, int ins, const char *prompt, const c
     SDL_StartTextInput();
 }
 
+static void default_ins_filename(const st3_doc_t *doc, int ins, bool with_header,
+                                 uint8_t type, char *out, size_t cap) {
+    st3_ins_info_t info;
+    memset(&info, 0, sizeof(info));
+    bool has = (doc && ins >= 1 && ins <= doc->ins_num && st3_doc_get_instrument(doc, ins, &info) == 0);
+    const char *ext = !with_header ? ".raw" : (type >= 2u && type <= 7u) ? ".s3i" : ".smp";
+    char stem[32];
+    if (has && info.filename[0]) {
+        copy_str_trunc(stem, sizeof(stem), info.filename);
+        char *dot = strrchr(stem, '.');
+        if (dot) *dot = '\0';
+        if (!stem[0]) snprintf(stem, sizeof(stem), "ins%02d", ins);
+    } else {
+        snprintf(stem, sizeof(stem), "ins%02d", ins);
+    }
+    snprintf(out, cap, "%s%s", stem, ext);
+}
+
 static void prompt_close(ui_t *ui) {
     ui->input_active = false;
     ui->input_skip_text = false;
@@ -445,13 +463,18 @@ static void load_module_path(const char *val, st3_doc_t *doc, ui_t *ui,
 
 static void handle_text_input(const SDL_Event *e, ui_t *ui) {
     if (!ui->input_active || ui->input_skip_text) return;
-    size_t max_len = (ui->input_kind == 6) ? 2u
-                   : (ui->input_kind == 2 || ui->input_kind == 3) ? 28u
+    int kind = ui->input_kind;
+    bool digits_only = (kind == 6 || kind == 11 || kind == 12 || kind == 14);
+    size_t max_len = (kind == 6 || kind == 11 || kind == 12) ? 2u
+                   : (kind == 14) ? 6u
+                   : (kind == 13) ? 4u
+                   : (kind == 7) ? 12u
+                   : (kind == 2 || kind == 3) ? 28u
                    : (sizeof(ui->input_buf) - 1u);
     size_t L = strlen(ui->input_buf);
     for (const char *p = e->text.text; *p && L < max_len; p++) {
         unsigned char ch = (unsigned char)*p;
-        if (ui->input_kind == 6) {
+        if (digits_only) {
             if (ch >= '0' && ch <= '9') ui->input_buf[L++] = (char)ch;
         } else if (ch >= 0x20 && ch <= 0x7E) {
             ui->input_buf[L++] = (char)ch;
@@ -499,6 +522,73 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                 ui->beat_rows = v;
                 if (v == 0) copy_str_trunc(ui->notice, sizeof(ui->notice), "Beat bars: off");
                 else snprintf(ui->notice, sizeof(ui->notice), "Beat bars: every %d / %d rows", v, v * 4);
+            }
+        } else if (kind == 7 && doc->data) {
+            st3_doc_set_instrument_filename(doc, ins, val);
+            sync_instrument(doc, ins);
+        } else if (kind == 8 && doc->data) {
+            if (st3_doc_save_sample_file(doc, ins, val, true) == 0) {
+                snprintf(ui->notice, sizeof(ui->notice), "Saved instrument %02d", ins);
+                if (ui->lib_browser.dir[0]) ui_browser_refresh(&ui->lib_browser);
+            } else {
+                snprintf(ui->notice, sizeof(ui->notice), "Failed to save instrument %02d", ins);
+            }
+        } else if (kind == 9 && doc->data) {
+            if (st3_doc_save_sample_file(doc, ins, val, false) == 0) {
+                snprintf(ui->notice, sizeof(ui->notice), "Saved raw sample %02d", ins);
+                if (ui->lib_browser.dir[0]) ui_browser_refresh(&ui->lib_browser);
+            } else {
+                snprintf(ui->notice, sizeof(ui->notice), "Failed to save raw sample %02d", ins);
+            }
+        } else if (kind == 10) {
+            if (ui_browser_chdir(&ui->lib_browser, val) == 0) {
+                snprintf(ui->notice, sizeof(ui->notice), "Dir: %.60s", ui->lib_browser.dir);
+            } else {
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Directory not found");
+            }
+        } else if ((kind == 11 || kind == 12) && doc->data) {
+            int target = atoi(val);
+            bool swap_pat = (kind == 12);
+            if (target >= 1 && target <= ST3DOC_MAX_INS &&
+                st3_doc_exchange_instruments(doc, ins, target, swap_pat) == 0) {
+                reload_engine(doc);
+                snprintf(ui->notice, sizeof(ui->notice), "%s ins %02d <-> %02d",
+                         swap_pat ? "Swapped" : "Exchanged", ins, target);
+            } else {
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Invalid target instrument (1..99)");
+            }
+        } else if (kind == 13 && doc->data) {
+            uint8_t note = ui_parse_note_text(val);
+            st3_ins_info_t info;
+            if (note != ST3DOC_NOTE_NONE && st3_doc_get_instrument(doc, ins, &info) == 0 && info.type != 0u) {
+                uint32_t ns = st3_doc_c2spd_for_note(info.c2spd, note);
+                st3_doc_set_instrument_params(doc, ins, info.vol, ns, info.lbeg, info.lend, info.flags);
+                sync_instrument(doc, ins);
+                snprintf(ui->notice, sizeof(ui->notice), "C4Spd -> %u", (unsigned)ns);
+            } else {
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Invalid note (e.g. A-4, C#5)");
+            }
+        } else if (kind == 14 && doc->data) {
+            st3_ins_info_t info;
+            if (val[0] != '\0' && st3_doc_get_instrument(doc, ins, &info) == 0 && info.type != 0u) {
+                uint32_t v = (uint32_t)strtoul(val, NULL, 10);
+                if (ui->input_sub == 0) {
+                    if (v > 64u) v = 64u;
+                    info.vol = (uint8_t)v;
+                } else if (ui->input_sub == 1) {
+                    if (v < 1000u) v = 1000u;
+                    if (v > 65535u) v = 65535u;
+                    info.c2spd = v;
+                } else if (ui->input_sub == 2) {
+                    if (v > info.lend) v = info.lend;
+                    info.lbeg = v;
+                } else if (ui->input_sub == 3) {
+                    if (v > info.length) v = info.length;
+                    info.lend = v;
+                    if (info.lbeg > info.lend) info.lbeg = info.lend;
+                }
+                st3_doc_set_instrument_params(doc, ins, info.vol, info.c2spd, info.lbeg, info.lend, info.flags);
+                sync_instrument(doc, ins);
             }
         }
         return;
@@ -677,52 +767,152 @@ static bool handle_global_ctrl_key(SDL_Keycode k, bool shift, st3_doc_t *doc, ui
 static void adjust_instrument_param(st3_doc_t *doc, ui_t *ui, int dir, bool shift) {
     int sel = ui->ins_row + 1;
     st3_ins_info_t info;
-    if (!doc || !doc->data || st3_doc_get_instrument(doc, sel, &info) != 0) return;
+    if (!doc || !doc->data || st3_doc_get_instrument(doc, sel, &info) != 0 || info.type == 0u) return;
 
-    if (info.type == 1) {
-        int vol = info.vol;
-        int c2 = (int)info.c2spd;
+    if (ui->f3_zone == F3_ZONE_LIST) {
+        if (ui->f3_col == F3_COL_VOL) {
+            int vol = (int)info.vol + dir * (shift ? 4 : 1);
+            if (vol < 0) vol = 0;
+            if (vol > 64) vol = 64;
+            st3_doc_set_instrument_params(doc, sel, (uint8_t)vol, info.c2spd, info.lbeg, info.lend, info.flags);
+            sync_instrument(doc, sel);
+        } else if (ui->f3_col == F3_COL_C4SPD) {
+            uint32_t c2 = info.c2spd;
+            if (shift) {
+                int nc = (int)c2 + dir * 50;
+                if (nc < 1000) nc = 1000;
+                if (nc > 65535) nc = 65535;
+                c2 = (uint32_t)nc;
+            } else {
+                uint32_t nc = (dir > 0) ? (c2 * 2u) : (c2 / 2u);
+                if (nc < 1000u) nc = 1000u;
+                if (nc > 65535u) nc = 65535u;
+                c2 = nc;
+            }
+            st3_doc_set_instrument_params(doc, sel, info.vol, c2, info.lbeg, info.lend, info.flags);
+            sync_instrument(doc, sel);
+        }
+        return;
+    }
+
+    if (info.type == 1u) {
         int lbeg = (int)info.lbeg;
         int lend = (int)info.lend;
         uint8_t flags = info.flags;
-        if (ui->ins_field == 0) vol += dir * (shift ? 4 : 1);
-        else if (ui->ins_field == 1) c2 += dir * (shift ? 500 : 50);
-        else if (ui->ins_field == 2) flags ^= 1u;
-        else if (ui->ins_field == 3) lbeg += dir * (shift ? 256 : 16);
-        else if (ui->ins_field == 4) lend += dir * (shift ? 256 : 16);
-        if (vol < 0) vol = 0;
-        if (vol > 64) vol = 64;
-        if (c2 < 1000) c2 = 1000;
-        if (c2 > 65535) c2 = 65535;
+        if (ui->ins_field == 1) flags ^= 1u;
+        else if (ui->ins_field == 2) lbeg += dir * (shift ? 256 : 16);
+        else if (ui->ins_field == 3) lend += dir * (shift ? 256 : 16);
+        else return;
         if (lend < 0) lend = 0;
         if ((uint32_t)lend > info.length) lend = (int)info.length;
         if (lbeg < 0) lbeg = 0;
         if (lbeg > lend) lbeg = lend;
-        st3_doc_set_instrument_params(doc, sel, (uint8_t)vol, (uint32_t)c2,
+        st3_doc_set_instrument_params(doc, sel, info.vol, info.c2spd,
                                       (uint32_t)lbeg, (uint32_t)lend, flags);
         sync_instrument(doc, sel);
-    } else if (info.type >= 2 && info.type <= 7) {
-        if (ui->ins_field == 0 || ui->ins_field == 1) {
-            int vol = info.vol;
-            int c2 = (int)info.c2spd;
-            if (ui->ins_field == 0) vol += dir * (shift ? 4 : 1);
-            else c2 += dir * (shift ? 500 : 50);
-            if (vol < 0) vol = 0;
-            if (vol > 64) vol = 64;
-            if (c2 < 1000) c2 = 1000;
-            if (c2 > 65535) c2 = 65535;
-            st3_doc_set_instrument_params(doc, sel, (uint8_t)vol, (uint32_t)c2, 0, 0, 0);
-            sync_instrument(doc, sel);
-        } else if (ui->ins_field >= 2 && ui->ins_field <= 13) {
-            int di = ui->ins_field - 2;
-            int v = (int)info.adlib[di] + dir * (shift ? 16 : 1);
-            if (v < 0) v = 0;
-            if (v > 255) v = 255;
-            info.adlib[di] = (uint8_t)v;
-            st3_doc_set_adlib_bytes(doc, sel, info.adlib);
-            sync_instrument(doc, sel);
-        }
+    } else if (info.type >= 2u && info.type <= 7u && ui->ins_field >= 1 && ui->ins_field <= 26) {
+        int step = (shift && (ui->ins_field == 11 || ui->ins_field == 12)) ? 4 : 1;
+        ui_adlib_param_adjust(info.adlib, ui->ins_field, dir * step);
+        st3_doc_set_adlib_bytes(doc, sel, info.adlib);
+        sync_instrument(doc, sel);
     }
+}
+
+static bool handle_instrument_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
+    if (!doc || !doc->data) return false;
+    int sel = ui->ins_row + 1;
+    st3_ins_info_t info;
+    memset(&info, 0, sizeof(info));
+    bool has = (st3_doc_get_instrument(doc, sel, &info) == 0);
+
+    switch (k) {
+    case SDLK_d:
+        if (sel >= 1 && sel <= doc->ins_num && st3_doc_clear_instrument(doc, sel) == 0) {
+            ui->ins_field = 0;
+            reload_engine(doc);
+            snprintf(ui->notice, sizeof(ui->notice), "Cleared instrument %02d", sel);
+        }
+        return true;
+    case SDLK_o:
+        if (has && info.type != 0u) {
+            ensure_lib_browser(ui, doc);
+            char base[64], init[256];
+            default_ins_filename(doc, sel, true, info.type, base, sizeof(base));
+            join_dir_file_trunc(ui->lib_browser.dir, base, init, sizeof(init));
+            prompt_open(ui, 8, sel, "Save instrument (with header) to:", init);
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Slot is empty");
+        }
+        return true;
+    case SDLK_w:
+        if (has && info.type == 1u) {
+            ensure_lib_browser(ui, doc);
+            char base[64], init[256];
+            default_ins_filename(doc, sel, false, info.type, base, sizeof(base));
+            join_dir_file_trunc(ui->lib_browser.dir, base, init, sizeof(init));
+            prompt_open(ui, 9, sel, "Save raw sample (no header) to:", init);
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Raw save requires PCM sample");
+        }
+        return true;
+    case SDLK_m: {
+        int pct = 100;
+        int rc = st3_doc_maximize_sample(doc, sel, &pct);
+        if (rc > 0) {
+            reload_engine(doc);
+            snprintf(ui->notice, sizeof(ui->notice), "Maximized sample (%d%%)", pct);
+        } else if (rc == 0) {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Sample already at max volume");
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Maximize requires PCM sample");
+        }
+        return true;
+    }
+    case SDLK_a:
+        if (st3_doc_flip_sample(doc, sel) == 0) {
+            reload_engine(doc);
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Flipped sample (Amiga/PC)");
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Flip requires PCM sample");
+        }
+        return true;
+    case SDLK_x: {
+        char pr[80];
+        snprintf(pr, sizeof(pr), "Enter instrument number to exchange instrument %d with:", sel);
+        prompt_open(ui, 11, sel, pr, "");
+        return true;
+    }
+    case SDLK_s: {
+        char pr[80];
+        snprintf(pr, sizeof(pr), "Enter instrument number to swap instrument %d with:", sel);
+        prompt_open(ui, 12, sel, pr, "");
+        return true;
+    }
+    case SDLK_v: {
+        size_t plen = 0;
+        if (st3_doc_get_pcm_ptr(doc, sel, &plen) && plen > 0) {
+            ui->f3_text_view = true;
+            ui->f3_text_scroll = 0;
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Text view requires PCM sample");
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+static void clamp_f3_subwin_field(const st3_doc_t *doc, ui_t *ui) {
+    int sel = ui->ins_row + 1;
+    st3_ins_info_t info;
+    int maxf = 0;
+    if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+        if (info.type == 1u) maxf = 4;
+        else if (info.type >= 2u && info.type <= 7u) maxf = 26;
+    }
+    if (ui->ins_field < 0) ui->ins_field = 0;
+    if (ui->ins_field > maxf) ui->ins_field = maxf;
 }
 
 static bool handle_pattern_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
@@ -816,7 +1006,12 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
         return;
     }
 
-    if (ui->page == UI_PAGE_LIBRARY && !ctrl && !alt) {
+    if (ui->page == UI_PAGE_LIBRARY && !ctrl) {
+        if (alt && k == SDLK_g) {
+            prompt_open(ui, 10, 0, "Enter directory to change to:", ui->lib_browser.dir);
+            return;
+        }
+        if (alt) return;
         if (k == SDLK_BACKSPACE) { ui_browser_parent(&ui->lib_browser); return; }
         if (k == SDLK_r) { ui_browser_refresh(&ui->lib_browser); return; }
         if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && doc->data) {
@@ -824,12 +1019,17 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
             if (ui_browser_enter(&ui->lib_browser, picked, sizeof(picked)) == 1) {
                 if (st3_doc_load_sample_file(doc, ui->cur_ins, picked) == 0) {
                     if (ui->cur_ins <= doc->ins_num) ui->ins_row = ui->cur_ins - 1;
+                    ui->ins_field = 0;
                     snprintf(ui->lib_browser.status, sizeof(ui->lib_browser.status),
                              "Loaded -> Ins %02d", ui->cur_ins);
                     reload_engine(doc);
+                    if (ui->f4_return_to_f3) {
+                        ui->f4_return_to_f3 = false;
+                        ui->page = UI_PAGE_INSTRUMENTS;
+                    }
                 } else {
                     snprintf(ui->lib_browser.status, sizeof(ui->lib_browser.status),
-                             "Load failed (WAV PCM 8/16 or raw .smp)");
+                             "Load failed (SCRS/SCRI, WAV PCM 8/16, or raw .smp)");
                 }
             }
             return;
@@ -838,8 +1038,12 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
     }
 
     if (ui->page == UI_PAGE_INSTRUMENTS && doc->data) {
+        int sel = ui->ins_row + 1;
+        if (alt && !ctrl) {
+            handle_instrument_alt_key(k, doc, ui);
+            return;
+        }
         if (ctrl && !alt && k == SDLK_a) {
-            int sel = doc->ins_num ? (ui->ins_row + 1) : 1;
             if (st3_doc_init_adlib(doc, sel, NULL) == 0) {
                 ui->ins_row = sel - 1;
                 ui->cur_ins = sel;
@@ -850,43 +1054,134 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
         }
         if (ctrl && !alt && k == SDLK_l) {
             if (ui->cur_ins < 1) ui->cur_ins = 1;
+            ui->f4_return_to_f3 = false;
             ensure_lib_browser(ui, doc);
             ui->page = UI_PAGE_LIBRARY;
             return;
         }
-        if (!ctrl && !alt && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
-            int ins = ui->ins_row + 1;
-            if (ins >= 1 && ins <= doc->ins_num) {
-                char prompt[64];
-                snprintf(prompt, sizeof(prompt), "Ins %02d name", ins);
-                prompt_open(ui, 3, ins, prompt, st3_doc_instrument_name(doc, ins));
+        if (ctrl || alt) return;
+
+        if (ui->f3_zone == F3_ZONE_LIST) {
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                if (shift) {
+                    if (sel >= 1 && sel <= doc->ins_num) {
+                        char prompt[64];
+                        snprintf(prompt, sizeof(prompt), "Ins %02d name", sel);
+                        prompt_open(ui, 3, sel, prompt, st3_doc_instrument_name(doc, sel));
+                    }
+                } else if (ui->f3_col == F3_COL_NAME || ui->f3_col == F3_COL_TYPE) {
+                    ui->cur_ins = sel;
+                    ui->f4_return_to_f3 = true;
+                    ensure_lib_browser(ui, doc);
+                    ui->page = UI_PAGE_LIBRARY;
+                } else if (ui->f3_col == F3_COL_VOL) {
+                    st3_ins_info_t info;
+                    if (st3_doc_get_instrument(doc, sel, &info) == 0 && info.type != 0u) {
+                        char init[16];
+                        snprintf(init, sizeof(init), "%u", (unsigned)info.vol);
+                        ui->input_sub = 0;
+                        prompt_open(ui, 14, sel, "Set instrument volume (0..64):", init);
+                    }
+                } else if (ui->f3_col == F3_COL_C4SPD) {
+                    st3_ins_info_t info;
+                    if (st3_doc_get_instrument(doc, sel, &info) == 0 && info.type != 0u) {
+                        char init[16];
+                        snprintf(init, sizeof(init), "%u", (unsigned)info.c2spd);
+                        ui->input_sub = 1;
+                        prompt_open(ui, 14, sel, "Set C4Spd (1000..65535):", init);
+                    }
+                }
+                return;
             }
-            return;
-        }
-        if (!ctrl && !alt && k == SDLK_t) {
-            int ins = ui->ins_row + 1;
-            if (ins >= 1 && ins <= doc->ins_num) {
-                if (shift) st3_engine_audition_loop(0, 0x40, (uint8_t)ins, ST3DOC_VOL_NONE);
-                else st3_engine_audition_note(0, 0x40, (uint8_t)ins, ST3DOC_VOL_NONE);
+            if (ui->f3_col == F3_COL_TM || ui->f3_col == F3_COL_T) {
+                uint8_t nk = ui_note_key(k, ui->base_oct);
+                if (nk != ST3DOC_NOTE_NONE && sel >= 1 && sel <= doc->ins_num) {
+                    int ch = 0;
+                    if (ui->f3_col == F3_COL_TM) {
+                        ch = ui->f3_tm_ch;
+                        ui->f3_tm_ch = (ui->f3_tm_ch + 1) % 8;
+                    }
+                    st3_engine_audition_note(ch, nk, (uint8_t)sel, ST3DOC_VOL_NONE);
+                    return;
+                }
+                if (k == SDLK_PERIOD) {
+                    st3_engine_stop_audition();
+                    return;
+                }
+                return;
             }
-            return;
-        }
-        if (!ctrl && !alt && k == SDLK_PERIOD) {
-            st3_engine_stop_audition();
-            return;
-        }
-        if (!ctrl && !alt && nib >= 0 && ui->ins_field >= 2 && ui->ins_field <= 13) {
-            int sel = ui->ins_row + 1;
+            if (ui->f3_col == F3_COL_TYPE && k == SDLK_a) {
+                if (st3_doc_init_adlib(doc, sel, NULL) == 0) {
+                    ui->cur_ins = sel;
+                    ui->ins_field = 0;
+                    reload_engine(doc);
+                }
+                return;
+            }
+            if (ui->f3_col == F3_COL_C4SPD) {
+                if (k == SDLK_ASTERISK || k == SDLK_KP_MULTIPLY || (shift && k == SDLK_8)) {
+                    st3_ins_info_t info;
+                    if (st3_doc_get_instrument(doc, sel, &info) == 0 && info.type != 0u) {
+                        st3_doc_set_instrument_params(doc, sel, info.vol, 8363u, info.lbeg, info.lend, info.flags);
+                        sync_instrument(doc, sel);
+                    }
+                    return;
+                }
+                if (k == SDLK_SLASH || k == SDLK_KP_DIVIDE) {
+                    st3_ins_info_t info;
+                    if (st3_doc_get_instrument(doc, sel, &info) == 0 && info.type != 0u) {
+                        prompt_open(ui, 13, sel, "Note to play at C-4 (e.g. A-4):", "");
+                    }
+                    return;
+                }
+            }
+        } else { /* F3_ZONE_SUBWIN */
             st3_ins_info_t info;
-            if (st3_doc_get_instrument(doc, sel, &info) == 0 && info.type >= 2 && info.type <= 7) {
-                int di = ui->ins_field - 2;
-                uint8_t v = info.adlib[di];
-                info.adlib[di] = ui->hex_high ? (uint8_t)((v & 0x0Fu) | ((nib & 0xF) << 4))
-                                              : (uint8_t)((v & 0xF0u) | (nib & 0xF));
-                ui->hex_high = !ui->hex_high;
-                st3_doc_set_adlib_bytes(doc, sel, info.adlib);
-                sync_instrument(doc, sel);
+            memset(&info, 0, sizeof(info));
+            bool has = (sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0);
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                if (ui->ins_field == 0) {
+                    if (!has && sel > doc->ins_num && sel <= ST3DOC_MAX_INS) {
+                        while ((int)doc->ins_num < sel) {
+                            if (st3_doc_add_instrument(doc, "") < 0) break;
+                        }
+                        has = (st3_doc_get_instrument(doc, sel, &info) == 0);
+                    }
+                    if (has) prompt_open(ui, 7, sel, "Instrument DOS filename (12 chars):", info.filename);
+                } else if (has && info.type == 1u) {
+                    if (ui->ins_field == 1) {
+                        adjust_instrument_param(doc, ui, 1, false);
+                    } else if (ui->ins_field == 2 || ui->ins_field == 3) {
+                        char init[16];
+                        bool is_beg = (ui->ins_field == 2);
+                        snprintf(init, sizeof(init), "%u", (unsigned)(is_beg ? info.lbeg : info.lend));
+                        ui->input_sub = is_beg ? 2 : 3;
+                        prompt_open(ui, 14, sel, is_beg ? "Set loop start:" : "Set loop end:", init);
+                    } else if (ui->ins_field == 4) {
+                        if (st3_doc_cut_sample_at_loop_end(doc, sel) == 0) {
+                            reload_engine(doc);
+                            copy_str_trunc(ui->notice, sizeof(ui->notice), "Cut sample at loop end");
+                        } else {
+                            copy_str_trunc(ui->notice, sizeof(ui->notice), "Requires active loop < length");
+                        }
+                    }
+                } else if (has && info.type >= 2u && info.type <= 7u &&
+                           (ui->ins_field == 1 || (ui->ins_field >= 19 && ui->ins_field <= 26))) {
+                    adjust_instrument_param(doc, ui, 1, false);
+                }
+                return;
             }
+        }
+
+        if (k == SDLK_t) {
+            if (sel >= 1 && sel <= doc->ins_num) {
+                if (shift) st3_engine_audition_loop(0, 0x40, (uint8_t)sel, ST3DOC_VOL_NONE);
+                else st3_engine_audition_note(0, 0x40, (uint8_t)sel, ST3DOC_VOL_NONE);
+            }
+            return;
+        }
+        if (k == SDLK_PERIOD) {
+            st3_engine_stop_audition();
             return;
         }
         return;
@@ -1173,7 +1468,11 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
     case SDLK_F1: ui->page = UI_PAGE_ORDERS; break;
     case SDLK_F2: ui->page = UI_PAGE_PATTERN; break;
     case SDLK_F3: ui->page = UI_PAGE_INSTRUMENTS; break;
-    case SDLK_F4: ensure_lib_browser(ui, doc); ui->page = UI_PAGE_LIBRARY; break;
+    case SDLK_F4:
+        ui->f4_return_to_f3 = false;
+        ensure_lib_browser(ui, doc);
+        ui->page = UI_PAGE_LIBRARY;
+        break;
     case SDLK_F5:
         ui->page = UI_PAGE_INFO;
         {
@@ -1215,6 +1514,28 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             ((ui->f1_zone == F1_ZONE_CHANNELS && !ui->f1_ch_pan) ||
              (ui->f1_zone == F1_ZONE_GLOBALS && ui->f1_var_row >= 4 && ui->f1_var_row <= 9))) {
             adjust_f1_value(doc, ui, 1);
+        } else if (ui->page == UI_PAGE_INSTRUMENTS && !ctrl && !alt && ui->f3_zone == F3_ZONE_SUBWIN) {
+            int sel = ui->ins_row + 1;
+            st3_ins_info_t info;
+            if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                if (info.type == 1u && ui->ins_field == 1) {
+                    adjust_instrument_param(doc, ui, 1, false);
+                } else if (info.type == 1u && ui->ins_field == 4) {
+                    if (st3_doc_cut_sample_at_loop_end(doc, sel) == 0) {
+                        reload_engine(doc);
+                        copy_str_trunc(ui->notice, sizeof(ui->notice), "Cut sample at loop end");
+                    } else {
+                        copy_str_trunc(ui->notice, sizeof(ui->notice), "Requires active loop < length");
+                    }
+                } else if (info.type >= 2u && info.type <= 7u &&
+                           (ui->ins_field == 1 || (ui->ins_field >= 19 && ui->ins_field <= 26))) {
+                    adjust_instrument_param(doc, ui, 1, false);
+                } else {
+                    st3_engine_toggle_pause();
+                }
+            } else {
+                st3_engine_toggle_pause();
+            }
         } else {
             st3_engine_toggle_pause();
         }
@@ -1244,7 +1565,23 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             else if (ui->cur_ch > 0) { ui->cur_ch--; ui->cur_field = 4; ui_sync_pattern_scroll(ui); }
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            if (ui->ins_field > 0) ui->ins_field--;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                if (ui->f3_col > 0) ui->f3_col--;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                    if (info.type == 1u && ui->ins_field >= 1 && ui->ins_field <= 3) {
+                        adjust_instrument_param(doc, ui, -1, shift);
+                    } else if (info.type >= 2u && info.type <= 7u) {
+                        if (ui->ins_field == 1 || ui->ins_field == 2) {
+                            adjust_instrument_param(doc, ui, -1, shift);
+                        } else if (ui->ins_field >= 3 && ui->ins_field <= 26) {
+                            ui->ins_field = 3 + ((ui->ins_field - 3) ^ 1);
+                        }
+                    }
+                }
+            }
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_LIBRARY) {
             if (ui->cur_ins > 1) ui->cur_ins--;
@@ -1281,12 +1618,23 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             else if (ui->cur_ch < 31) { ui->cur_ch++; ui->cur_field = 0; ui_sync_pattern_scroll(ui); }
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            st3_ins_info_t info;
-            int maxf = 0;
-            if (doc && st3_doc_get_instrument(doc, ui->ins_row + 1, &info) == 0) {
-                maxf = (info.type == 1) ? 4 : (info.type >= 2 && info.type <= 7) ? 13 : 0;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                if (ui->f3_col + 1 < F3_COL_COUNT) ui->f3_col++;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                    if (info.type == 1u && ui->ins_field >= 1 && ui->ins_field <= 3) {
+                        adjust_instrument_param(doc, ui, 1, shift);
+                    } else if (info.type >= 2u && info.type <= 7u) {
+                        if (ui->ins_field == 1 || ui->ins_field == 2) {
+                            adjust_instrument_param(doc, ui, 1, shift);
+                        } else if (ui->ins_field >= 3 && ui->ins_field <= 26) {
+                            ui->ins_field = 3 + ((ui->ins_field - 3) ^ 1);
+                        }
+                    }
+                }
             }
-            if (ui->ins_field < maxf) ui->ins_field++;
             ui->hex_high = true;
         } else if (ui->page == UI_PAGE_LIBRARY) {
             int max_slot = (doc && doc->ins_num < ST3DOC_MAX_INS) ? (int)doc->ins_num + 1 : ST3DOC_MAX_INS;
@@ -1319,8 +1667,22 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
                 ui->f1_ch_row = 15;
             }
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            if (ui->ins_row > 0) ui->ins_row--;
-            ui->cur_ins = ui->ins_row + 1;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                if (ui->ins_row > 0) ui->ins_row--;
+                ui->cur_ins = ui->ins_row + 1;
+                ui->ins_field = 0;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0 &&
+                    info.type >= 2u && info.type <= 7u) {
+                    if (ui->ins_field >= 5) ui->ins_field -= 2;
+                    else if (ui->ins_field == 3 || ui->ins_field == 4) ui->ins_field = 2;
+                    else if (ui->ins_field > 0) ui->ins_field--;
+                } else if (ui->ins_field > 0) {
+                    ui->ins_field--;
+                }
+            }
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, -1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
@@ -1342,9 +1704,22 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
                 if (ui->f1_var_row < 9) ui->f1_var_row++;
             }
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            int maxi = (doc->data && doc->ins_num > 0) ? (doc->ins_num - 1) : 0;
-            if (ui->ins_row < maxi) ui->ins_row++;
-            ui->cur_ins = ui->ins_row + 1;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                if (ui->ins_row + 1 < ST3DOC_MAX_INS) ui->ins_row++;
+                ui->cur_ins = ui->ins_row + 1;
+                ui->ins_field = 0;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                    if (info.type == 1u) {
+                        if (ui->ins_field < 4) ui->ins_field++;
+                    } else if (info.type >= 2u && info.type <= 7u) {
+                        if (ui->ins_field < 3) ui->ins_field++;
+                        else if (ui->ins_field + 2 <= 26) ui->ins_field += 2;
+                    }
+                }
+            }
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, 1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
@@ -1360,8 +1735,13 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             else if (ui->f1_zone == F1_ZONE_CHANNELS) ui->f1_ch_row = (ui->f1_ch_row >= 16) ? 16 : 0;
             else if (ui->f1_zone == F1_ZONE_GLOBALS) ui->f1_var_row = 0;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            ui->ins_row = ui->ins_row >= 10 ? ui->ins_row - 10 : 0;
-            ui->cur_ins = ui->ins_row + 1;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                ui->ins_row = ui->ins_row >= 16 ? ui->ins_row - 16 : 0;
+                ui->cur_ins = ui->ins_row + 1;
+                ui->ins_field = 0;
+            } else {
+                ui->ins_field = 0;
+            }
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, -UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_PATTERN) {
@@ -1384,9 +1764,17 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
                 ui->f1_var_row = 9;
             }
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            int maxi = (doc->data && doc->ins_num > 0) ? (doc->ins_num - 1) : 0;
-            ui->ins_row = ui->ins_row + 10 <= maxi ? ui->ins_row + 10 : maxi;
-            ui->cur_ins = ui->ins_row + 1;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                ui->ins_row = ui->ins_row + 16 < ST3DOC_MAX_INS ? ui->ins_row + 16 : (ST3DOC_MAX_INS - 1);
+                ui->cur_ins = ui->ins_row + 1;
+                ui->ins_field = 0;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                    ui->ins_field = (info.type == 1u) ? 4 : (info.type >= 2u && info.type <= 7u) ? 26 : 0;
+                }
+            }
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, UI_LIB_VISIBLE_ROWS, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_PATTERN) {
@@ -1404,7 +1792,15 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             if (ui->f1_zone == F1_ZONE_ORDERS) ui->ord_row = 0;
             else if (ui->f1_zone == F1_ZONE_CHANNELS) ui->f1_ch_row = (ui->f1_ch_row >= 16) ? 16 : 0;
             else if (ui->f1_zone == F1_ZONE_GLOBALS) ui->f1_var_row = 0;
-        } else if (ui->page == UI_PAGE_INSTRUMENTS) { ui->ins_row = 0; ui->cur_ins = 1; }
+        } else if (ui->page == UI_PAGE_INSTRUMENTS) {
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                ui->ins_row = 0;
+                ui->cur_ins = 1;
+                ui->ins_field = 0;
+            } else {
+                ui->ins_field = 0;
+            }
+        }
         else if (ui->page == UI_PAGE_LIBRARY) ui_browser_move(&ui->lib_browser, -UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
         else if (ui->page == UI_PAGE_SETUP) ui->setup_row = 0;
         else st3_engine_goto(0, 0);
@@ -1417,8 +1813,17 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             else if (ui->f1_zone == F1_ZONE_CHANNELS) ui->f1_ch_row = (ui->f1_ch_row >= 16) ? 31 : 15;
             else if (ui->f1_zone == F1_ZONE_GLOBALS) ui->f1_var_row = 9;
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
-            ui->ins_row = (doc->data && doc->ins_num > 0) ? (doc->ins_num - 1) : 0;
-            ui->cur_ins = ui->ins_row + 1;
+            if (ui->f3_zone == F3_ZONE_LIST) {
+                ui->ins_row = ST3DOC_MAX_INS - 1;
+                ui->cur_ins = ST3DOC_MAX_INS;
+                ui->ins_field = 0;
+            } else {
+                int sel = ui->ins_row + 1;
+                st3_ins_info_t info;
+                if (doc && sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0) {
+                    ui->ins_field = (info.type == 1u) ? 4 : (info.type >= 2u && info.type <= 7u) ? 26 : 0;
+                }
+            }
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
@@ -1429,6 +1834,9 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
     case SDLK_TAB:
         if (ui->page == UI_PAGE_ORDERS) {
             ui->f1_zone = (ui->f1_zone + (shift ? -1 : 1) + F1_ZONE_COUNT) % F1_ZONE_COUNT;
+        } else if (ui->page == UI_PAGE_INSTRUMENTS) {
+            ui->f3_zone = (ui->f3_zone == F3_ZONE_LIST) ? F3_ZONE_SUBWIN : F3_ZONE_LIST;
+            clamp_f3_subwin_field(doc, ui);
         } else {
             ui->cur_ch = (ui->cur_ch + (shift ? -1 : 1) + 32) % 32;
             ui_sync_pattern_scroll(ui);
@@ -1574,6 +1982,27 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
         return;
     }
     if (ctrl && !alt && handle_global_ctrl_key(k, shift, doc, ui, module_path_buf, module_path_cap, module_path)) {
+        return;
+    }
+    if (ui->page == UI_PAGE_INSTRUMENTS && ui->f3_text_view) {
+        if (k == SDLK_ESCAPE || (alt && !ctrl && k == SDLK_v)) {
+            ui->f3_text_view = false;
+        } else if (k == SDLK_UP) {
+            if (ui->f3_text_scroll > 0) ui->f3_text_scroll--;
+        } else if (k == SDLK_DOWN) {
+            ui->f3_text_scroll++;
+        } else if (k == SDLK_PAGEUP) {
+            ui->f3_text_scroll = ui->f3_text_scroll >= 16 ? ui->f3_text_scroll - 16 : 0;
+        } else if (k == SDLK_PAGEDOWN) {
+            ui->f3_text_scroll += 16;
+        } else if (k == SDLK_HOME) {
+            ui->f3_text_scroll = 0;
+        } else if (alt && !ctrl && k == SDLK_a) {
+            if (st3_doc_flip_sample(doc, ui->ins_row + 1) == 0) {
+                reload_engine(doc);
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Flipped sample (Amiga/PC)");
+            }
+        }
         return;
     }
     if (ui->menu_open) {

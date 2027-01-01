@@ -4,6 +4,7 @@
 #endif
 
 #include "app/ui_browser.h"
+#include "engine/st3_doc.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -63,7 +64,7 @@ static bool has_ext_ci(const char *name, const char *ext) {
 
 static bool matches_mode(int mode, const char *name) {
     if (mode == UI_BROWSE_SAMPLES) {
-        return has_ext_ci(name, ".wav") || has_ext_ci(name, ".smp");
+        return has_ext_ci(name, ".wav") || has_ext_ci(name, ".smp") || has_ext_ci(name, ".s3i");
     }
     if (mode == UI_BROWSE_EXPORT_WAV) {
         return has_ext_ci(name, ".wav");
@@ -200,14 +201,27 @@ int ui_browser_refresh(ui_browser_t *b) {
         if (strlen(name) >= UI_BROWSER_NAME_MAX) continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             ui_browser_entry_t *e = &b->entries[b->count++];
+            memset(e, 0, sizeof(*e));
             strcpy(e->name, name);
             e->is_dir = true;
-            e->size = 0;
         } else if (matches_mode(b->mode, name)) {
             ui_browser_entry_t *e = &b->entries[b->count++];
+            memset(e, 0, sizeof(*e));
             strcpy(e->name, name);
             e->is_dir = false;
             e->size = (fd.nFileSizeHigh == 0) ? (uint32_t)fd.nFileSizeLow : 0u;
+            char full[UI_BROWSER_PATH_MAX];
+            if (b->mode == UI_BROWSE_SAMPLES && join_path(b->dir, name, full, sizeof(full)) == 0) {
+                st3_sample_header_info_t hdr;
+                if (st3_doc_inspect_sample_file(full, &hdr) == 0) {
+                    e->has_hdr = hdr.has_header;
+                    e->ins_type = hdr.type;
+                    snprintf(e->ins_title, sizeof(e->ins_title), "%.28s", hdr.name);
+                    snprintf(e->ins_format, sizeof(e->ins_format), "%.7s", hdr.format);
+                    e->ins_vol = hdr.vol;
+                    e->ins_c2spd = hdr.c2spd;
+                }
+            }
         }
     } while (b->count < UI_BROWSER_MAX_ENTRIES && FindNextFileA(h, &fd));
     FindClose(h);
@@ -241,14 +255,26 @@ int ui_browser_refresh(ui_browser_t *b) {
         if (stat(full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
             ui_browser_entry_t *e = &b->entries[b->count++];
+            memset(e, 0, sizeof(*e));
             strcpy(e->name, name);
             e->is_dir = true;
-            e->size = 0;
         } else if (S_ISREG(st.st_mode) && matches_mode(b->mode, name)) {
             ui_browser_entry_t *e = &b->entries[b->count++];
+            memset(e, 0, sizeof(*e));
             strcpy(e->name, name);
             e->is_dir = false;
             e->size = (st.st_size > 0 && (uint64_t)st.st_size <= UINT32_MAX) ? (uint32_t)st.st_size : 0u;
+            if (b->mode == UI_BROWSE_SAMPLES) {
+                st3_sample_header_info_t hdr;
+                if (st3_doc_inspect_sample_file(full, &hdr) == 0) {
+                    e->has_hdr = hdr.has_header;
+                    e->ins_type = hdr.type;
+                    snprintf(e->ins_title, sizeof(e->ins_title), "%.28s", hdr.name);
+                    snprintf(e->ins_format, sizeof(e->ins_format), "%.7s", hdr.format);
+                    e->ins_vol = hdr.vol;
+                    e->ins_c2spd = hdr.c2spd;
+                }
+            }
         }
     }
     closedir(d);
@@ -305,6 +331,30 @@ int ui_browser_parent(ui_browser_t *b) {
     b->sel = 0;
     b->top = 0;
     return ui_browser_refresh(b);
+}
+
+int ui_browser_chdir(ui_browser_t *b, const char *dir_path) {
+    if (!b || !dir_path || !dir_path[0]) {
+        if (b) set_status(b, "Directory not found");
+        return -1;
+    }
+    if (strlen(dir_path) >= sizeof(b->dir) || !path_is_dir(dir_path)) {
+        set_status(b, "Directory not found");
+        return -1;
+    }
+    char prev[UI_BROWSER_PATH_MAX];
+    strcpy(prev, b->dir);
+    strcpy(b->dir, dir_path);
+    normalize_dir(b->dir);
+    b->sel = 0;
+    b->top = 0;
+    if (ui_browser_refresh(b) != 0) {
+        strcpy(b->dir, prev);
+        ui_browser_refresh(b);
+        set_status(b, "Directory not found");
+        return -1;
+    }
+    return 0;
 }
 
 int ui_browser_enter(ui_browser_t *b, char *out_file, size_t out_cap) {

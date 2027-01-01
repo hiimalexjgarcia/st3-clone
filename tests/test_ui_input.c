@@ -657,11 +657,15 @@ static int test_orders_globals_and_prompt(void) {
 static int test_instruments_and_library(void) {
     char root[260];
     if (check(make_temp_dir("st3-ui-in-lib", root) == 0, "lib make_temp_dir")) return 1;
-    char wav_path[320];
+    char wav_path[320], smp_out[320], raw_out[320];
 #ifdef _WIN32
     snprintf(wav_path, sizeof(wav_path), "%s\\tone.wav", root);
+    snprintf(smp_out, sizeof(smp_out), "%s\\saved.smp", root);
+    snprintf(raw_out, sizeof(raw_out), "%s\\saved.raw", root);
 #else
     snprintf(wav_path, sizeof(wav_path), "%s/tone.wav", root);
+    snprintf(smp_out, sizeof(smp_out), "%s/saved.smp", root);
+    snprintf(raw_out, sizeof(raw_out), "%s/saved.raw", root);
 #endif
     int rc = 0;
     if (check(write_minimal_wav(wav_path) == 0, "write_minimal_wav")) {
@@ -673,13 +677,14 @@ static int test_instruments_and_library(void) {
     harness_init(&h);
     send_key(&h, SDLK_F3, KMOD_NONE);
 
-    /* Ins adds instrument, Ctrl+A inits AdLib */
+    /* Ins adds instrument; 'a' on Type column inits AdLib melody */
     send_key(&h, SDLK_INSERT, KMOD_NONE);
     if (check(h.doc.ins_num == 1 && g_mock.load_mem_calls == 1, "F3 Ins adds instrument")) rc = 1;
-    send_key(&h, SDLK_a, KMOD_CTRL);
-    if (check(st3_doc_instrument_type(&h.doc, 1) == 2 && g_mock.load_mem_calls == 2, "F3 Ctrl+A inits AdLib")) rc = 1;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* F3_COL_TYPE */
+    send_key(&h, SDLK_a, KMOD_NONE);
+    if (check(st3_doc_instrument_type(&h.doc, 1) == 2 && g_mock.load_mem_calls == 2, "F3 Type 'a' inits AdLib")) rc = 1;
 
-    /* Audition controls */
+    /* Audition controls (T/Shift+T/. outside TM/T, plus TM rotating channel & T fixed ch 0) */
     send_key(&h, SDLK_t, KMOD_NONE);
     if (check(g_mock.audition_calls == 1 && g_mock.last_aud_ins == 1, "F3 T auditions")) rc = 1;
     send_key(&h, SDLK_t, KMOD_SHIFT);
@@ -687,34 +692,138 @@ static int test_instruments_and_library(void) {
     send_key(&h, SDLK_PERIOD, KMOD_NONE);
     if (check(g_mock.stop_audition_calls == 1 && !g_mock.state.auditioning, "F3 . stops audition")) rc = 1;
 
-    /* Edit AdLib vol and D00 byte live (no reload) */
+    /* Vol column +/- live patch */
     int loads_before = g_mock.load_mem_calls;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* F3_COL_VOL */
     send_key(&h, SDLK_MINUS, KMOD_SHIFT); /* vol 64 -> 60 */
     st3_ins_info_t info;
     st3_doc_get_instrument(&h.doc, 1, &info);
     if (check(info.vol == 60 && g_mock.patch_adlib_calls == 1 && g_mock.load_mem_calls == loads_before,
-              "F3 Shift+- live patches AdLib vol")) rc = 1;
-    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* field 1: c2spd */
-    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* field 2: D00 */
-    h.ui.hex_high = true;
-    send_key(&h, SDLK_a, KMOD_NONE);
-    send_key(&h, SDLK_5, KMOD_NONE);
-    st3_doc_get_instrument(&h.doc, 1, &info);
-    if (check(info.adlib[0] == 0xA5 && g_mock.last_adlib[0] == 0xA5 && g_mock.load_mem_calls == loads_before,
-              "F3 hex edits D00 live")) rc = 1;
+              "F3 Vol Shift+- live patches AdLib vol")) rc = 1;
 
-    /* F4 library load sample into slot 2 */
+    /* C4Spd column: + (2x), - (/2), * (8363), / (note prompt) */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* F3_COL_C4SPD */
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.c2spd == 16726u, "F3 C4Spd + doubles")) rc = 1;
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.c2spd == 8363u, "F3 C4Spd - halves")) rc = 1;
+    send_key(&h, SDLK_PLUS, KMOD_SHIFT);
+    send_key(&h, SDLK_8, KMOD_SHIFT); /* '*' resets to 8363 */
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.c2spd == 8363u, "F3 C4Spd * resets 8363")) rc = 1;
+    send_key(&h, SDLK_SLASH, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 13, "F3 C4Spd / opens note prompt")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, "C-5");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(!h.ui.input_active && info.c2spd == 16726u, "F3 C4Spd / C-5 -> 16726")) rc = 1;
+
+    /* TM column rotates channels 0..7; T column stays on ch 0 */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* F3_COL_TM */
+    send_key(&h, SDLK_z, KMOD_NONE);
+    int ch0 = g_mock.last_aud_ch;
+    send_key(&h, SDLK_x, KMOD_NONE);
+    int ch1 = g_mock.last_aud_ch;
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* F3_COL_T */
+    send_key(&h, SDLK_z, KMOD_NONE);
+    if (check(ch0 == 0 && ch1 == 1 && g_mock.last_aud_ch == 0, "F3 TM rotates ch, T uses ch 0")) rc = 1;
+
+    /* Tab into AdLib subwindow: edit Synth (field 1) & Attack (field 3) live (no reload) */
+    int adl_patches = g_mock.patch_adlib_calls;
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f3_zone == F3_ZONE_SUBWIN, "Tab enters F3 subwindow")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 1: Synth */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 2: Feedbk */
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 3: Mod Attack */
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check((info.adlib[10] & 1u) == 1u && ui_adlib_param_get(info.adlib, 3) == 14 &&
+              g_mock.patch_adlib_calls >= adl_patches + 2 && g_mock.load_mem_calls == loads_before,
+              "F3 subwindow AdLib bitfield live patch")) rc = 1;
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* back to list */
+
+    /* F3 -> Enter opens F4 (f4_return_to_f3=true); Alt+G changes dir; Enter loads & returns to F3 */
     ui_browser_init(&h.ui.lib_browser, UI_BROWSE_SAMPLES, root);
-    h.ui.cur_ins = 2;
-    send_key(&h, SDLK_l, KMOD_CTRL);
-    if (check(h.ui.page == UI_PAGE_LIBRARY, "F3 Ctrl+L opens F4")) rc = 1;
+    h.ui.ins_row = 1; h.ui.cur_ins = 2; h.ui.f3_col = F3_COL_NAME;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_LIBRARY && h.ui.f4_return_to_f3, "F3 Enter opens F4 with return flag")) rc = 1;
+    send_key(&h, SDLK_g, KMOD_ALT);
+    if (check(h.ui.input_active && h.ui.input_kind == 10, "F4 Alt+G opens chdir modal")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
     send_key(&h, SDLK_DOWN, KMOD_NONE); /* skip ".." to tone.wav */
     send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(h.doc.ins_num == 2 && st3_doc_instrument_type(&h.doc, 2) == 1 && g_mock.load_mem_calls == loads_before + 1,
-              "F4 Enter loads WAV into slot 2")) rc = 1;
+    if (check(h.ui.page == UI_PAGE_INSTRUMENTS && !h.ui.f4_return_to_f3 &&
+              h.doc.ins_num == 2 && st3_doc_instrument_type(&h.doc, 2) == 1,
+              "F4 Enter loads WAV and returns to F3")) rc = 1;
 
-    /* Back to F3: Del clears slot 2, Ctrl+Del deletes down to 0 */
+    /* PCM Alt tools: Alt+M maximize, Alt+A flip, Alt+V text view + Esc closes without menu */
+    send_key(&h, SDLK_m, KMOD_ALT);
+    if (check(strncmp(h.ui.notice, "Maximized", 9) == 0, "F3 Alt+M maximizes sample")) rc = 1;
+    send_key(&h, SDLK_a, KMOD_ALT);
+    if (check(strncmp(h.ui.notice, "Flipped", 7) == 0, "F3 Alt+A flips sample")) rc = 1;
+    send_key(&h, SDLK_v, KMOD_ALT);
+    if (check(h.ui.f3_text_view, "F3 Alt+V opens text view")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(!h.ui.f3_text_view && !h.ui.menu_open, "Esc closes text view without menu")) rc = 1;
+
+    /* PCM Alt+O save with header & Alt+W save raw */
+    send_key(&h, SDLK_o, KMOD_ALT);
+    if (check(h.ui.input_active && h.ui.input_kind == 8, "F3 Alt+O opens save hdr modal")) rc = 1;
+    for (int i = 0; i < 200; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, smp_out);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(strncmp(h.ui.notice, "Saved instrument", 16) == 0, "F3 Alt+O saved SCRS")) rc = 1;
+
+    send_key(&h, SDLK_w, KMOD_ALT);
+    if (check(h.ui.input_active && h.ui.input_kind == 9, "F3 Alt+W opens save raw modal")) rc = 1;
+    for (int i = 0; i < 200; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, raw_out);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(strncmp(h.ui.notice, "Saved raw sample", 16) == 0, "F3 Alt+W saved raw")) rc = 1;
+
+    /* PCM subwindow Loop on + Cut@LEnd */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 1: Loop */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 2: LBeg */
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 3: LEnd */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    for (int i = 0; i < 8; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, "4");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* field 4: Cut@LEnd */
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 2, &info);
+    if (check(info.length == 4u, "F3 Cut@LEnd trims sample to 4")) rc = 1;
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+
+    /* Alt+X exchange & Alt+S swap */
+    st3_doc_cell(&h.doc, 0, 0, 0)->ins = 1;
+    send_key(&h, SDLK_x, KMOD_ALT);
+    if (check(h.ui.input_active && h.ui.input_kind == 11, "F3 Alt+X opens exchange modal")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, "1");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(st3_doc_instrument_type(&h.doc, 1) == 1 && st3_doc_instrument_type(&h.doc, 2) == 2 &&
+              st3_doc_cell(&h.doc, 0, 0, 0)->ins == 1, "F3 Alt+X exchanges without pattern swap")) rc = 1;
+    send_key(&h, SDLK_s, KMOD_ALT);
+    if (check(h.ui.input_active && h.ui.input_kind == 12, "F3 Alt+S opens swap modal")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, "1");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(st3_doc_instrument_type(&h.doc, 1) == 2 && st3_doc_instrument_type(&h.doc, 2) == 1 &&
+              st3_doc_cell(&h.doc, 0, 0, 0)->ins == 2, "F3 Alt+S swaps with pattern remap")) rc = 1;
+
+    /* Ctrl+L keeps F4 open after loading */
+    send_key(&h, SDLK_l, KMOD_CTRL);
+    if (check(h.ui.page == UI_PAGE_LIBRARY && !h.ui.f4_return_to_f3, "F3 Ctrl+L opens F4 directly")) rc = 1;
     send_key(&h, SDLK_F3, KMOD_NONE);
+
+    /* Del clears slot 2, Ctrl+Del deletes down to 0 */
     h.ui.ins_row = 1;
     send_key(&h, SDLK_DELETE, KMOD_NONE);
     st3_doc_get_instrument(&h.doc, 2, &info);
@@ -726,6 +835,8 @@ static int test_instruments_and_library(void) {
 
     harness_free(&h);
     test_unlink(wav_path);
+    test_unlink(smp_out);
+    test_unlink(raw_out);
     test_rmdir(root);
     return rc;
 }

@@ -284,13 +284,14 @@ static int test_browser(void) {
     char root[260];
     if (check(make_temp_dir("st3-br", root) == 0, "make_temp_dir")) return 1;
 
-    char sub[320], f_z[320], f_a[320], f_w[320], f_s[320], f_t[320];
+    char sub[320], f_z[320], f_a[320], f_w[320], f_s[320], f_i[320], f_t[320];
 #ifdef _WIN32
     snprintf(sub, sizeof(sub), "%s\\sub", root);
     snprintf(f_z, sizeof(f_z), "%s\\zeta.s3m", root);
     snprintf(f_a, sizeof(f_a), "%s\\Alpha.S3M", root);
     snprintf(f_w, sizeof(f_w), "%s\\kick.wav", root);
     snprintf(f_s, sizeof(f_s), "%s\\snare.SMP", root);
+    snprintf(f_i, sizeof(f_i), "%s\\bell.s3i", root);
     snprintf(f_t, sizeof(f_t), "%s\\ignore.txt", root);
 #else
     snprintf(sub, sizeof(sub), "%s/sub", root);
@@ -298,15 +299,32 @@ static int test_browser(void) {
     snprintf(f_a, sizeof(f_a), "%s/Alpha.S3M", root);
     snprintf(f_w, sizeof(f_w), "%s/kick.wav", root);
     snprintf(f_s, sizeof(f_s), "%s/snare.SMP", root);
+    snprintf(f_i, sizeof(f_i), "%s/bell.s3i", root);
     snprintf(f_t, sizeof(f_t), "%s/ignore.txt", root);
 #endif
 
     int rc = 0;
     if (test_mkdir(sub) != 0 || touch_file(f_z) != 0 || touch_file(f_a) != 0 ||
-        touch_file(f_w) != 0 || touch_file(f_s) != 0 || touch_file(f_t) != 0) {
+        touch_file(f_w) != 0 || touch_file(f_i) != 0 || touch_file(f_t) != 0) {
         fprintf(stderr, "FAIL: setup temp browser files\n");
         rc = 1;
         goto cleanup;
+    }
+    /* Write a minimal SCRS header into snare.SMP so header inspection is tested */
+    {
+        uint8_t scrs[80];
+        memset(scrs, 0, sizeof(scrs));
+        scrs[0] = 1u;
+        scrs[28] = 48u;
+        scrs[32] = 0x56u; scrs[33] = 0x41u; /* 16726 */
+        memcpy(scrs + 0x30u, "Test Snare", 10u);
+        memcpy(scrs + 0x4Cu, "SCRS", 4u);
+        FILE *sf = fopen(f_s, "wb");
+        if (!sf || fwrite(scrs, 1, sizeof(scrs), sf) != sizeof(scrs) || fclose(sf) != 0) {
+            fprintf(stderr, "FAIL: write SCRS header\n");
+            rc = 1;
+            goto cleanup;
+        }
     }
 
     ui_browser_t b;
@@ -333,17 +351,29 @@ static int test_browser(void) {
     }
 
     ui_browser_init(&b, UI_BROWSE_SAMPLES, root);
-    if (check(b.count == 4 &&
+    if (check(b.count == 5 &&
               strcmp(b.entries[0].name, "..") == 0 &&
               strcmp(b.entries[1].name, "sub") == 0 &&
-              strcmp(b.entries[2].name, "kick.wav") == 0 &&
-              strcmp(b.entries[3].name, "snare.SMP") == 0,
-              "browser sample filter and sort")) {
+              strcmp(b.entries[2].name, "bell.s3i") == 0 &&
+              strcmp(b.entries[3].name, "kick.wav") == 0 &&
+              strcmp(b.entries[4].name, "snare.SMP") == 0 &&
+              b.entries[4].has_hdr && strcmp(b.entries[4].ins_title, "Test Snare") == 0 &&
+              b.entries[4].ins_c2spd == 16726u,
+              "browser sample filter, .s3i, SCRS inspect, and sort")) {
         rc = 1;
         goto cleanup;
     }
-    ui_browser_move(&b, 2, 10);
+    ui_browser_move(&b, 3, 10);
     if (check(ui_browser_enter(&b, picked, sizeof(picked)) == 1 && strcmp(picked, f_w) == 0, "select wav file")) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (check(ui_browser_chdir(&b, sub) == 0 && strcmp(b.dir, sub) == 0, "browser chdir valid")) {
+        rc = 1;
+        goto cleanup;
+    }
+    if (check(ui_browser_chdir(&b, "/nonexistent-st3-dir-xyz") == -1 && strcmp(b.dir, sub) == 0,
+              "browser chdir invalid preserves dir")) {
         rc = 1;
         goto cleanup;
     }
@@ -362,6 +392,7 @@ cleanup:
     test_unlink(f_a);
     test_unlink(f_w);
     test_unlink(f_s);
+    test_unlink(f_i);
     test_unlink(f_t);
     test_rmdir(sub);
     test_rmdir(root);
@@ -588,6 +619,45 @@ static int test_pattern_layout_helpers(void) {
     return 0;
 }
 
+static int test_f3_helpers(void) {
+    if (check(ui_parse_note_text("C-4") == 0x40, "parse C-4")) return 1;
+    if (check(ui_parse_note_text("c#5") == 0x51, "parse c#5")) return 1;
+    if (check(ui_parse_note_text("A4") == 0x49, "parse A4")) return 1;
+    if (check(ui_parse_note_text("B-7") == 0x7B, "parse B-7")) return 1;
+    if (check(ui_parse_note_text("E#4") == ST3DOC_NOTE_NONE &&
+              ui_parse_note_text("B#4") == ST3DOC_NOTE_NONE &&
+              ui_parse_note_text("C-9") == ST3DOC_NOTE_NONE &&
+              ui_parse_note_text("xyz") == ST3DOC_NOTE_NONE, "reject invalid notes")) return 1;
+
+    uint8_t d[12];
+    memset(d, 0, sizeof(d));
+    for (int f = 1; f <= 26; f++) {
+        int before = ui_adlib_param_get(d, f);
+        ui_adlib_param_adjust(d, f, 1);
+        int after = ui_adlib_param_get(d, f);
+        if (f == 7 || f == 8) { /* Sustain starts at 15 (inverted) */
+            if (check(before == 15 && after == 15, "sustain clamped at 15")) return 1;
+            ui_adlib_param_adjust(d, f, -3);
+            if (check(ui_adlib_param_get(d, f) == 12, "sustain dec to 12")) return 1;
+        } else if (f == 11 || f == 12) { /* Volume starts at 63 (inverted) */
+            if (check(before == 63 && after == 63, "volume clamped at 63")) return 1;
+            ui_adlib_param_adjust(d, f, -10);
+            if (check(ui_adlib_param_get(d, f) == 53, "volume dec to 53")) return 1;
+        } else {
+            if (check(after != before, "adlib param changed")) return 1;
+        }
+    }
+    /* Verify KSL bit-swap (0, 1 -> 0x80, 2 -> 0x40, 3 -> 0xC0) */
+    memset(d, 0, sizeof(d));
+    ui_adlib_param_adjust(d, 13, 1);
+    if (check(ui_adlib_param_get(d, 13) == 1 && (d[2] & 0xC0u) == 0x80u, "KSL 1 -> bit7")) return 1;
+    ui_adlib_param_adjust(d, 13, 1);
+    if (check(ui_adlib_param_get(d, 13) == 2 && (d[2] & 0xC0u) == 0x40u, "KSL 2 -> bit6")) return 1;
+    ui_adlib_param_adjust(d, 13, 1);
+    if (check(ui_adlib_param_get(d, 13) == 3 && (d[2] & 0xC0u) == 0xC0u, "KSL 3 -> bit7|6")) return 1;
+    return 0;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
@@ -596,6 +666,7 @@ int main(void) {
     if (test_browser() != 0) return 1;
     if (test_config() != 0) return 1;
     if (test_pattern_layout_helpers() != 0) return 1;
+    if (test_f3_helpers() != 0) return 1;
     printf("ok\n");
     return 0;
 }
