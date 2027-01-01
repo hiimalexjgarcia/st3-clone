@@ -45,6 +45,32 @@
 #define F3_COL_T     5
 #define F3_COL_COUNT 6
 
+#define SETUP_ZONE_SETTINGS 0
+#define SETUP_ZONE_COLORS   1
+#define SETUP_ZONE_DIRS     2
+#define SETUP_ZONE_CHORDS   3
+#define SETUP_ZONE_COUNT    4
+
+#define UI_HELP_GLOBAL     0
+#define UI_HELP_F1         1
+#define UI_HELP_F2_EFFECTS 2
+#define UI_HELP_F2_KEYS1   3
+#define UI_HELP_F2_KEYS2   4
+#define UI_HELP_F3_F4      5
+#define UI_HELP_COUNT      6
+
+#define UI_MENU_SUB_NONE 0
+#define UI_MENU_SUB_FILE 1
+#define UI_MENU_SUB_PLAY 2
+#define UI_MENU_SUB_MISC 3
+
+#define UI_CONFIRM_NONE          0
+#define UI_CONFIRM_QUIT_DIRTY    1
+#define UI_CONFIRM_NEW_DIRTY     2
+#define UI_CONFIRM_LOAD_DIRTY    3
+#define UI_CONFIRM_OVERWRITE_S3M 4
+#define UI_CONFIRM_OVERWRITE_WAV 5
+
 typedef struct {
     const char *name;
     const char *key;
@@ -103,9 +129,17 @@ typedef struct {
     /* Setup / persistent config */
     st3_config_t cfg;
     char cfg_path[1024];
+    int setup_zone;
     int setup_row;
+    int setup_color_row;
+    int setup_color_chan;
+    int setup_dir_row;
+    int setup_chord_row;
+    int setup_chord_col;
     char setup_status[128];
     bool window_scale_dirty;
+    int help_page;
+    int help_prev_page;
     undo_t undo[UNDO_MAX];
     int undo_len, undo_pos;
     /* input prompt */
@@ -115,7 +149,8 @@ typedef struct {
     char input_prompt[64];
     /* input_kind: 1=saveas, 2=songname, 3=insname, 4=load, 5=exportwav,
      * 6=beatrows, 7=ins_filename, 8=save_ins_hdr, 9=save_ins_raw,
-     * 10=lib_chdir, 11=exchange_ins, 12=swap_ins, 13=c4spd_note, 14=ins_num */
+     * 10=lib_chdir, 11=exchange_ins, 12=swap_ins, 13=c4spd_note, 14=ins_num,
+     * 15=setup_ins_dir, 16=setup_song_dir, 17=setup_chord_name, 18=setup_chord_note */
     int input_kind;
     int input_ins;
     int input_sub; /* 0=vol, 1=c2spd, 2=lbeg, 3=lend for input_kind==14 */
@@ -125,6 +160,14 @@ typedef struct {
     int mark_row;
     bool menu_open;
     int menu_sel;
+    int menu_sub;
+    int menu_sub_sel;
+    int confirm_kind;
+    int confirm_sel;
+    char confirm_msg[96];
+    char confirm_path[UI_BROWSER_PATH_MAX];
+    bool length_modal_open;
+    st3_doc_length_info_t length_info;
 } ui_t;
 
 void ui_init(ui_t *ui);

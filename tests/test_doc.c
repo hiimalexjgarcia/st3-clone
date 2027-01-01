@@ -978,6 +978,76 @@ done:
     return rc;
 }
 
+static int test_memory_stats_and_approx_length(void) {
+    st3_doc_t doc;
+    if (st3_doc_new_empty(&doc) != 0) return 1;
+    int rc = 0;
+
+    uint8_t pcm[128];
+    memset(pcm, 0x80, sizeof(pcm));
+    if (st3_doc_load_pcm_mem(&doc, 1, pcm, sizeof(pcm), 8363u, "Pcm1") != 0 ||
+        st3_doc_init_adlib(&doc, 2, "Fm2") != 0) {
+        fprintf(stderr, "stats setup failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+
+    int p1 = st3_doc_add_pattern(&doc);
+    if (p1 != 1) {
+        fprintf(stderr, "stats add_pattern failed\n");
+        st3_doc_free(&doc);
+        return 1;
+    }
+    /* Order list: 0, 254 (skip), 1, 255 (end) */
+    doc.ord_num = 4;
+    doc.orders[0] = 0;
+    doc.orders[1] = 254;
+    doc.orders[2] = 1;
+    doc.orders[3] = 255;
+    doc.init_speed = 6;
+    doc.init_tempo = 125;
+
+    st3_doc_mem_stats_t ms;
+    if (st3_doc_memory_stats(&doc, &ms) != 0 ||
+        ms.active_orders != 2 || ms.used_samples != 1 || ms.used_adlib != 1 ||
+        ms.sample_bytes != 128u || ms.instrument_bytes != 160u ||
+        ms.pattern_bytes < 2u * 66u || ms.song_bytes != ms.pattern_bytes + ms.sample_bytes ||
+        ms.total_file_bytes != doc.len) {
+        fprintf(stderr, "memory_stats mismatch: ord=%d smp=%d adl=%d sbytes=%zu pbytes=%zu\n",
+                ms.active_orders, ms.used_samples, ms.used_adlib, ms.sample_bytes, ms.pattern_bytes);
+        rc = 1;
+    }
+
+    /* Pattern 0: A05 (speed 5), TFA (250 BPM) at row 0, C10 (BCD row 10) at row 15 => 16 rows */
+    st3_doc_cell(&doc, 0, 0, 0)->cmd = 1;  st3_doc_cell(&doc, 0, 0, 0)->info = 5;
+    st3_doc_cell(&doc, 0, 0, 1)->cmd = 20; st3_doc_cell(&doc, 0, 0, 1)->info = 250;
+    st3_doc_cell(&doc, 0, 15, 0)->cmd = 3; st3_doc_cell(&doc, 0, 15, 0)->info = 0x10;
+    /* Pattern 1 starts at row 10 (54 rows), B00 at row 63 loops back to order 0 */
+    st3_doc_cell(&doc, 1, 63, 0)->cmd = 2; st3_doc_cell(&doc, 1, 63, 0)->info = 0;
+
+    st3_doc_length_info_t li;
+    if (st3_doc_approx_length(&doc, &li) != 0 ||
+        !li.looped || li.orders_played != 2 || li.rows_played != (16 + 54) ||
+        li.total_seconds != 3 || li.minutes != 0 || li.seconds != 3) {
+        /* 70 * 5 * 2.5 / 250 = 3.5 -> 3s */
+        fprintf(stderr, "approx_length mismatch: loop=%d ord=%d rows=%d tot=%d (%d:%02d)\n",
+                li.looped ? 1 : 0, li.orders_played, li.rows_played,
+                li.total_seconds, li.minutes, li.seconds);
+        rc = 1;
+    }
+
+    /* Non-looping case with 255 end */
+    st3_doc_cell(&doc, 1, 63, 0)->cmd = 0; st3_doc_cell(&doc, 1, 63, 0)->info = 0;
+    if (st3_doc_approx_length(&doc, &li) != 0 || li.looped || li.orders_played != 2) {
+        fprintf(stderr, "approx_length non-loop mismatch: loop=%d ord=%d\n",
+                li.looped ? 1 : 0, li.orders_played);
+        rc = 1;
+    }
+
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_encode_decode_empty() != 0) return 1;
     if (test_cell_sentinels_roundtrip() != 0) return 1;
@@ -992,6 +1062,7 @@ int main(void) {
     if (test_save_file_in_place_path() != 0) return 1;
     if (test_header_opts_and_channels() != 0) return 1;
     if (test_scrs_scri_and_sample_tools() != 0) return 1;
+    if (test_memory_stats_and_approx_length() != 0) return 1;
     printf("ok\n");
     return 0;
 }

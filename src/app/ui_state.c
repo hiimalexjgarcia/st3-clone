@@ -62,6 +62,8 @@ void ui_reset_for_module(ui_t *ui) {
     ui->undo_pos = 0;
     ui->mark_set = false;
     ui->blk_active = false;
+    ui->length_modal_open = false;
+    ui->confirm_kind = UI_CONFIRM_NONE;
     ui->hex_high = true;
 }
 

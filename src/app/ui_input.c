@@ -51,16 +51,58 @@ static void prompt_close(ui_t *ui) {
     SDL_StopTextInput();
 }
 
+static bool file_exists(const char *path) {
+    if (!path || !path[0]) return false;
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
+static void open_confirm(ui_t *ui, int kind, const char *msg, const char *path) {
+    ui->confirm_kind = kind;
+    ui->confirm_sel = 1; /* Default to No for safety */
+    copy_str_trunc(ui->confirm_msg, sizeof(ui->confirm_msg), msg);
+    copy_str_trunc(ui->confirm_path, sizeof(ui->confirm_path), path);
+}
+
 static void open_file_dialog(ui_t *ui, int mode, const char *start_dir) {
     ui_browser_init(&ui->file_dialog, mode, start_dir);
     ui->file_dialog.open = true;
 }
 
+static const char *load_dialog_start_dir(const ui_t *ui, const st3_doc_t *doc) {
+    if (ui->cfg.song_dir[0]) return ui->cfg.song_dir;
+    return (doc && doc->path[0]) ? doc->path : NULL;
+}
+
 static void ensure_lib_browser(ui_t *ui, const st3_doc_t *doc) {
     if (!ui->lib_browser.dir[0]) {
-        ui_browser_init(&ui->lib_browser, UI_BROWSE_SAMPLES,
-                        (doc && doc->path[0]) ? doc->path : NULL);
+        const char *start = ui->cfg.ins_dir[0] ? ui->cfg.ins_dir
+                          : (doc && doc->path[0]) ? doc->path : NULL;
+        ui_browser_init(&ui->lib_browser, UI_BROWSE_SAMPLES, start);
     }
+}
+
+static void open_context_help(ui_t *ui) {
+    ui->help_prev_page = ui->page;
+    switch (ui->page) {
+    case UI_PAGE_ORDERS:      ui->help_page = UI_HELP_F1; break;
+    case UI_PAGE_PATTERN:     ui->help_page = UI_HELP_F2_EFFECTS; break;
+    case UI_PAGE_INSTRUMENTS:
+    case UI_PAGE_LIBRARY:     ui->help_page = UI_HELP_F3_F4; break;
+    default:                  ui->help_page = UI_HELP_GLOBAL; break;
+    }
+    ui->page = UI_PAGE_HELP;
+}
+
+static void open_approx_length(st3_doc_t *doc, ui_t *ui) {
+    st3_engine_stop(); /* WHATSNEW.321: Approximate Length stops playback */
+    memset(&ui->length_info, 0, sizeof(ui->length_info));
+    if (doc && doc->data) {
+        st3_doc_approx_length(doc, &ui->length_info);
+    }
+    ui->length_modal_open = true;
 }
 
 static void new_empty_song(st3_doc_t *doc, ui_t *ui,
@@ -468,6 +510,8 @@ static void handle_text_input(const SDL_Event *e, ui_t *ui) {
     size_t max_len = (kind == 6 || kind == 11 || kind == 12) ? 2u
                    : (kind == 14) ? 6u
                    : (kind == 13) ? 4u
+                   : (kind == 17) ? 10u
+                   : (kind == 18) ? 3u
                    : (kind == 7) ? 12u
                    : (kind == 2 || kind == 3) ? 28u
                    : (sizeof(ui->input_buf) - 1u);
@@ -481,6 +525,98 @@ static void handle_text_input(const SDL_Event *e, ui_t *ui) {
         }
     }
     ui->input_buf[L] = '\0';
+}
+
+static void request_quit(const st3_doc_t *doc, ui_t *ui, bool *running) {
+    if (doc && doc->dirty) open_confirm(ui, UI_CONFIRM_QUIT_DIRTY, "Quit without saving changes?", "");
+    else *running = false;
+}
+
+static void request_new(st3_doc_t *doc, ui_t *ui,
+                        char *module_path_buf, size_t module_path_cap,
+                        const char **module_path) {
+    if (doc && doc->dirty) {
+        open_confirm(ui, UI_CONFIRM_NEW_DIRTY, "Clear song (discard unsaved changes)?", "");
+    } else {
+        new_empty_song(doc, ui, module_path_buf, module_path_cap, module_path);
+    }
+}
+
+static void request_load(const st3_doc_t *doc, ui_t *ui) {
+    if (doc && doc->dirty) {
+        open_confirm(ui, UI_CONFIRM_LOAD_DIRTY, "Load module (discard unsaved changes)?", "");
+    } else {
+        open_file_dialog(ui, UI_BROWSE_LOAD_S3M, load_dialog_start_dir(ui, doc));
+    }
+}
+
+static void request_save_as(st3_doc_t *doc, ui_t *ui, const char *path,
+                            char *module_path_buf, size_t module_path_cap,
+                            const char **module_path) {
+    if (!doc || !doc->data || !path || !path[0]) return;
+    if (file_exists(path) && strcmp(path, doc->path) != 0) {
+        open_confirm(ui, UI_CONFIRM_OVERWRITE_S3M, "Overwrite existing S3M file?", path);
+        return;
+    }
+    save_and_reload(doc, path);
+    if (doc->path[0]) {
+        snprintf(module_path_buf, module_path_cap, "%s", doc->path);
+        *module_path = module_path_buf;
+    }
+}
+
+static void request_export_wav(st3_doc_t *doc, ui_t *ui, const char *path) {
+    if (!doc || !doc->data || !path || !path[0]) return;
+    if (file_exists(path)) {
+        open_confirm(ui, UI_CONFIRM_OVERWRITE_WAV, "Overwrite existing WAV file?", path);
+        return;
+    }
+    export_wav_path(doc, ui, path);
+}
+
+static void handle_confirm_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
+                               char *module_path_buf, size_t module_path_cap,
+                               const char **module_path, bool *running) {
+    if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_TAB) {
+        ui->confirm_sel ^= 1;
+        return;
+    }
+    bool yes = (k == SDLK_y) || ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && ui->confirm_sel == 0);
+    bool no = (k == SDLK_n || k == SDLK_ESCAPE) || ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && ui->confirm_sel != 0);
+    if (!yes && !no) return;
+
+    int kind = ui->confirm_kind;
+    char path[UI_BROWSER_PATH_MAX];
+    copy_str_trunc(path, sizeof(path), ui->confirm_path);
+    ui->confirm_kind = UI_CONFIRM_NONE;
+    ui->confirm_path[0] = '\0';
+    if (!yes) return;
+
+    switch (kind) {
+    case UI_CONFIRM_QUIT_DIRTY:
+        *running = false;
+        break;
+    case UI_CONFIRM_NEW_DIRTY:
+        new_empty_song(doc, ui, module_path_buf, module_path_cap, module_path);
+        break;
+    case UI_CONFIRM_LOAD_DIRTY:
+        open_file_dialog(ui, UI_BROWSE_LOAD_S3M, load_dialog_start_dir(ui, doc));
+        break;
+    case UI_CONFIRM_OVERWRITE_S3M:
+        if (doc->data) {
+            save_and_reload(doc, path);
+            if (doc->path[0]) {
+                snprintf(module_path_buf, module_path_cap, "%s", doc->path);
+                *module_path = module_path_buf;
+            }
+        }
+        break;
+    case UI_CONFIRM_OVERWRITE_WAV:
+        if (doc->data) export_wav_path(doc, ui, path);
+        break;
+    default:
+        break;
+    }
 }
 
 static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
@@ -497,11 +633,7 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
         snprintf(val, sizeof(val), "%s", ui->input_buf);
         prompt_close(ui);
         if (kind == 1 && doc->data) { /* saveas */
-            save_and_reload(doc, val);
-            if (doc->path[0]) {
-                snprintf(module_path_buf, module_path_cap, "%s", doc->path);
-                *module_path = module_path_buf;
-            }
+            request_save_as(doc, ui, val, module_path_buf, module_path_cap, module_path);
         } else if (kind == 2 && doc->data) {
             memset(doc->name, 0, sizeof(doc->name));
             snprintf(doc->name, sizeof(doc->name), "%.28s", val);
@@ -513,7 +645,7 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
         } else if (kind == 4) {
             load_module_path(val, doc, ui, module_path_buf, module_path_cap, module_path);
         } else if (kind == 5 && doc->data) {
-            export_wav_path(doc, ui, val);
+            request_export_wav(doc, ui, val);
         } else if (kind == 6) {
             if (val[0] != '\0') {
                 int v = atoi(val);
@@ -590,6 +722,32 @@ static void handle_prompt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                 st3_doc_set_instrument_params(doc, ins, info.vol, info.c2spd, info.lbeg, info.lend, info.flags);
                 sync_instrument(doc, ins);
             }
+        } else if (kind == 15) {
+            copy_str_trunc(ui->cfg.ins_dir, sizeof(ui->cfg.ins_dir), val);
+            if (val[0] && ui->lib_browser.dir[0]) ui_browser_chdir(&ui->lib_browser, val);
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Instrument dir updated (S to save)");
+        } else if (kind == 16) {
+            copy_str_trunc(ui->cfg.song_dir, sizeof(ui->cfg.song_dir), val);
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Song dir updated (S to save)");
+        } else if (kind == 17) {
+            if (ins >= 0 && ins < ST3_CHORD_COUNT) {
+                copy_str_trunc(ui->cfg.chords[ins].name, sizeof(ui->cfg.chords[ins].name), val);
+                snprintf(ui->setup_status, sizeof(ui->setup_status), "Chord %d name updated (S to save)", ins + 1);
+            }
+        } else if (kind == 18) {
+            int row = ins;
+            int col = ui->input_sub;
+            if (row >= 0 && row < ST3_CHORD_COUNT && col >= 0 && col < ST3_CHORD_NOTES) {
+                int8_t semi = st3_chord_parse_note(val);
+                if (semi >= -1 && semi <= 23) {
+                    ui->cfg.chords[row].notes[col] = semi;
+                    snprintf(ui->setup_status, sizeof(ui->setup_status),
+                             "Chord %d note %d -> %s", row + 1, col + 1, st3_chord_note_name(semi));
+                } else {
+                    copy_str_trunc(ui->setup_status, sizeof(ui->setup_status),
+                                   "Invalid chord note (C..B, C2..B2, or -)");
+                }
+            }
         }
         return;
     }
@@ -651,13 +809,9 @@ static void handle_file_dialog_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
             if (mode == UI_BROWSE_LOAD_S3M) {
                 load_module_path(picked, doc, ui, module_path_buf, module_path_cap, module_path);
             } else if (mode == UI_BROWSE_SAVE_S3M && doc->data) {
-                save_and_reload(doc, picked);
-                if (doc->path[0]) {
-                    snprintf(module_path_buf, module_path_cap, "%s", doc->path);
-                    *module_path = module_path_buf;
-                }
+                request_save_as(doc, ui, picked, module_path_buf, module_path_cap, module_path);
             } else if (mode == UI_BROWSE_EXPORT_WAV && doc->data) {
-                export_wav_path(doc, ui, picked);
+                request_export_wav(doc, ui, picked);
             }
         }
     }
@@ -666,36 +820,138 @@ static void handle_file_dialog_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
 static void handle_menu_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                             char *module_path_buf, size_t module_path_cap,
                             const char **module_path, bool *running) {
-    if (k == SDLK_ESCAPE) { ui->menu_open = false; return; }
-    if (k == SDLK_UP) { ui->menu_sel = (ui->menu_sel + 5) % 6; return; }
-    if (k == SDLK_DOWN) { ui->menu_sel = (ui->menu_sel + 1) % 6; return; }
-    if (k == SDLK_n || (k == SDLK_RETURN && ui->menu_sel == 0)) {
-        ui->menu_open = false;
-        new_empty_song(doc, ui, module_path_buf, module_path_cap, module_path);
+    if (ui->menu_sub == UI_MENU_SUB_FILE) {
+        if (k == SDLK_ESCAPE || k == SDLK_LEFT) { ui->menu_sub = UI_MENU_SUB_NONE; return; }
+        if (k == SDLK_UP) { ui->menu_sub_sel = (ui->menu_sub_sel + 5) % 6; return; }
+        if (k == SDLK_DOWN) { ui->menu_sub_sel = (ui->menu_sub_sel + 1) % 6; return; }
+        if (k == SDLK_l || (k == SDLK_RETURN && ui->menu_sub_sel == 0)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            request_load(doc, ui); return;
+        }
+        if (k == SDLK_n || (k == SDLK_RETURN && ui->menu_sub_sel == 1)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            request_new(doc, ui, module_path_buf, module_path_cap, module_path); return;
+        }
+        if (k == SDLK_w || (k == SDLK_RETURN && ui->menu_sub_sel == 2)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path);
+            return;
+        }
+        if (k == SDLK_s || (k == SDLK_RETURN && ui->menu_sub_sel == 3)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            if (doc->data) save_and_reload(doc, doc->path);
+            return;
+        }
+        if (k == SDLK_e || (k == SDLK_RETURN && ui->menu_sub_sel == 4)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            if (doc->data) open_file_dialog(ui, UI_BROWSE_EXPORT_WAV, doc->path);
+            return;
+        }
+        if (k == SDLK_q || (k == SDLK_RETURN && ui->menu_sub_sel == 5)) {
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            request_quit(doc, ui, running); return;
+        }
         return;
     }
-    if (k == SDLK_l || (k == SDLK_RETURN && ui->menu_sel == 1)) {
-        ui->menu_open = false;
-        open_file_dialog(ui, UI_BROWSE_LOAD_S3M, doc->path);
+    if (ui->menu_sub == UI_MENU_SUB_PLAY) {
+        if (k == SDLK_ESCAPE || k == SDLK_LEFT) { ui->menu_sub = UI_MENU_SUB_NONE; return; }
+        if (k == SDLK_UP) { ui->menu_sub_sel = (ui->menu_sub_sel + 6) % 7; return; }
+        if (k == SDLK_DOWN) { ui->menu_sub_sel = (ui->menu_sub_sel + 1) % 7; return; }
+        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+            int sel = ui->menu_sub_sel;
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            st3_engine_state_t t;
+            st3_engine_get_state(&t);
+            switch (sel) {
+            case 0: ui->page = UI_PAGE_INFO; if (!t.playing) st3_engine_play(0); break;
+            case 1: st3_engine_play(0); break;
+            case 2: st3_engine_stop(); break;
+            case 3: st3_engine_play_pattern(ui->cur_pat, 0); break;
+            case 4: st3_engine_play(t.order); break;
+            case 5: {
+                int row = ui->mark_set ? ui->mark_row : ui->cur_row;
+                if (t.pattern_loop) st3_engine_play_pattern(ui->cur_pat, row);
+                else st3_engine_play_at(t.order, row);
+                break;
+            }
+            case 6:
+                if (ui->mark_set && ui->mark_row == ui->cur_row && ui->mark_pat == ui->cur_pat) ui->mark_set = false;
+                else { ui->mark_row = ui->cur_row; ui->mark_pat = ui->cur_pat; ui->mark_set = true; }
+                break;
+            default: break;
+            }
+        }
         return;
     }
-    if (k == SDLK_s || (k == SDLK_RETURN && ui->menu_sel == 2)) {
-        ui->menu_open = false;
-        if (doc->data) save_and_reload(doc, doc->path);
+    if (ui->menu_sub == UI_MENU_SUB_MISC) {
+        if (k == SDLK_ESCAPE || k == SDLK_LEFT) { ui->menu_sub = UI_MENU_SUB_NONE; return; }
+        if (k == SDLK_UP) { ui->menu_sub_sel = (ui->menu_sub_sel + 3) % 4; return; }
+        if (k == SDLK_DOWN) { ui->menu_sub_sel = (ui->menu_sub_sel + 1) % 4; return; }
+        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+            int sel = ui->menu_sub_sel;
+            ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE;
+            switch (sel) {
+            case 0:
+                reload_engine(doc);
+                copy_str_trunc(ui->notice, sizeof(ui->notice), "Reloaded sounds");
+                break;
+            case 1:
+                open_approx_length(doc, ui);
+                break;
+            case 2:
+                if (doc->data) prompt_open(ui, 2, 0, "Song name", doc->name);
+                break;
+            case 3:
+                if (doc->data) {
+                    doc->master_vol ^= 0x80u;
+                    st3_doc_set_header(doc);
+                    sync_header_opts(doc);
+                }
+                break;
+            default: break;
+            }
+        }
         return;
     }
-    if (k == SDLK_w || (k == SDLK_RETURN && ui->menu_sel == 3)) {
-        ui->menu_open = false;
-        if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path);
+
+    if (k == SDLK_ESCAPE) { ui->menu_open = false; ui->menu_sub = UI_MENU_SUB_NONE; return; }
+    if (k == SDLK_UP) { ui->menu_sel = (ui->menu_sel + 9) % 10; return; }
+    if (k == SDLK_DOWN) { ui->menu_sel = (ui->menu_sel + 1) % 10; return; }
+    if (k == SDLK_RIGHT && ui->menu_sel >= 0 && ui->menu_sel <= 2) {
+        ui->menu_sub = ui->menu_sel + 1;
+        ui->menu_sub_sel = 0;
         return;
     }
-    if (k == SDLK_e || (k == SDLK_RETURN && ui->menu_sel == 4)) {
-        ui->menu_open = false;
-        if (doc->data) open_file_dialog(ui, UI_BROWSE_EXPORT_WAV, doc->path);
-        return;
-    }
-    if (k == SDLK_q || (k == SDLK_RETURN && ui->menu_sel == 5)) {
-        *running = false;
+    /* Preserved quick-letter QoL hotkeys from main menu */
+    if (k == SDLK_n) { ui->menu_open = false; request_new(doc, ui, module_path_buf, module_path_cap, module_path); return; }
+    if (k == SDLK_l) { ui->menu_open = false; request_load(doc, ui); return; }
+    if (k == SDLK_s) { ui->menu_open = false; if (doc->data) save_and_reload(doc, doc->path); return; }
+    if (k == SDLK_w) { ui->menu_open = false; if (doc->data) open_file_dialog(ui, UI_BROWSE_SAVE_S3M, doc->path); return; }
+    if (k == SDLK_e) { ui->menu_open = false; if (doc->data) open_file_dialog(ui, UI_BROWSE_EXPORT_WAV, doc->path); return; }
+    if (k == SDLK_q) { ui->menu_open = false; request_quit(doc, ui, running); return; }
+
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+        switch (ui->menu_sel) {
+        case 0: ui->menu_sub = UI_MENU_SUB_FILE; ui->menu_sub_sel = 0; break;
+        case 1: ui->menu_sub = UI_MENU_SUB_PLAY; ui->menu_sub_sel = 0; break;
+        case 2: ui->menu_sub = UI_MENU_SUB_MISC; ui->menu_sub_sel = 0; break;
+        case 3: ui->menu_open = false; ui->page = UI_PAGE_STATUS; break;
+        case 4: ui->menu_open = false; ui->page = UI_PAGE_SETUP; break;
+        case 5: ui->menu_open = false; ui->page = UI_PAGE_ORDERS; break;
+        case 6: ui->menu_open = false; ui->page = UI_PAGE_PATTERN; break;
+        case 7: ui->menu_open = false; ui->page = UI_PAGE_INSTRUMENTS; break;
+        case 8:
+            ui->menu_open = false;
+            ui->f4_return_to_f3 = false;
+            ensure_lib_browser(ui, doc);
+            ui->page = UI_PAGE_LIBRARY;
+            break;
+        case 9:
+            ui->menu_open = false;
+            open_context_help(ui);
+            break;
+        default: break;
+        }
     }
 }
 
@@ -711,11 +967,11 @@ static bool handle_global_ctrl_key(SDL_Keycode k, bool shift, st3_doc_t *doc, ui
         return true;
     }
     if (k == SDLK_r) {
-        open_file_dialog(ui, UI_BROWSE_LOAD_S3M, doc->path);
+        request_load(doc, ui);
         return true;
     }
     if (k == SDLK_n && !shift) {
-        new_empty_song(doc, ui, module_path_buf, module_path_cap, module_path);
+        request_new(doc, ui, module_path_buf, module_path_cap, module_path);
         return true;
     }
     if (k == SDLK_n && shift) {
@@ -723,20 +979,7 @@ static bool handle_global_ctrl_key(SDL_Keycode k, bool shift, st3_doc_t *doc, ui
         return true;
     }
     if (k == SDLK_p) {
-        if (doc->data) {
-            int ords = 0;
-            for (int i = 0; i < doc->ord_num; i++) {
-                if (doc->orders[i] == 255) break;
-                if (doc->orders[i] < 254) ords++;
-            }
-            int rows = ords * 64;
-            int spd = doc->init_speed ? doc->init_speed : 6;
-            int tmp = doc->init_tempo ? doc->init_tempo : 125;
-            double sec = (tmp > 0) ? (rows * spd * 2.5 / tmp) : 0.0;
-            char msg[128];
-            snprintf(msg, sizeof(msg), "Approx length: %d orders, ~%02d:%02d", ords, (int)sec / 60, (int)sec % 60);
-            fprintf(stderr, "%s\n", msg);
-        }
+        open_approx_length(doc, ui);
         return true;
     }
     if (shift && k == SDLK_s) {
@@ -876,6 +1119,14 @@ static bool handle_instrument_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
             copy_str_trunc(ui->notice, sizeof(ui->notice), "Flip requires PCM sample");
         }
         return true;
+    case SDLK_l:
+        if (st3_doc_cut_sample_at_loop_end(doc, sel) == 0) {
+            reload_engine(doc);
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Cut sample at loop end");
+        } else {
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Requires active loop < length");
+        }
+        return true;
     case SDLK_x: {
         char pr[80];
         snprintf(pr, sizeof(pr), "Enter instrument number to exchange instrument %d with:", sel);
@@ -953,28 +1204,6 @@ static bool handle_pattern_alt_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui) {
 
 static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int nib, st3_doc_t *doc, ui_t *ui) {
     if (ui->page == UI_PAGE_SETUP && !alt && !ctrl) {
-        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-            apply_setup_change(doc, ui, 1);
-            return;
-        }
-        if (k == SDLK_0) {
-            ui->cfg.audio_device[0] = '\0';
-            st3_audio_set_device(NULL);
-            st3_audio_reopen();
-            snprintf(ui->setup_status, sizeof(ui->setup_status), "Audio device: default");
-            return;
-        }
-        if (k >= SDLK_1 && k <= SDLK_8) {
-            int idx = (int)(k - SDLK_1);
-            const char *dn = st3_audio_device_name_at(idx);
-            if (dn) {
-                snprintf(ui->cfg.audio_device, sizeof(ui->cfg.audio_device), "%s", dn);
-                st3_audio_set_device(dn);
-                st3_audio_reopen();
-                snprintf(ui->setup_status, sizeof(ui->setup_status), "Device: %.60s", st3_audio_device_name());
-            }
-            return;
-        }
         if (k == SDLK_s) {
             if (!ui->cfg_path[0]) st3_config_default_path(ui->cfg_path, sizeof(ui->cfg_path));
             if (st3_config_save(&ui->cfg, ui->cfg_path) == 0) {
@@ -990,6 +1219,114 @@ static void handle_default_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, i
             reinit_audio_and_reload(doc, ui);
             ui->window_scale_dirty = true;
             snprintf(ui->setup_status, sizeof(ui->setup_status), "Defaults restored");
+            return;
+        }
+        if (k == SDLK_d) {
+            st3_config_default_palette_rgb(ui->cfg.custom_rgb);
+            ui->cfg.palette = ST3_PALETTE_ST3_CLASSIC;
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Default colors restored");
+            return;
+        }
+        if (ui->setup_zone == SETUP_ZONE_SETTINGS) {
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                apply_setup_change(doc, ui, 1);
+                return;
+            }
+            if (k == SDLK_0) {
+                ui->cfg.audio_device[0] = '\0';
+                st3_audio_set_device(NULL);
+                st3_audio_reopen();
+                snprintf(ui->setup_status, sizeof(ui->setup_status), "Audio device: default");
+                return;
+            }
+            if (k >= SDLK_1 && k <= SDLK_8) {
+                int idx = (int)(k - SDLK_1);
+                const char *dn = st3_audio_device_name_at(idx);
+                if (dn) {
+                    snprintf(ui->cfg.audio_device, sizeof(ui->cfg.audio_device), "%s", dn);
+                    st3_audio_set_device(dn);
+                    st3_audio_reopen();
+                    snprintf(ui->setup_status, sizeof(ui->setup_status), "Device: %.60s", st3_audio_device_name());
+                }
+                return;
+            }
+            return;
+        }
+        if (ui->setup_zone == SETUP_ZONE_COLORS) {
+            int row = ui->setup_color_row;
+            int ch = ui->setup_color_chan;
+            if (row < 0) row = 0;
+            if (row >= ST3_CUSTOM_COLORS) row = ST3_CUSTOM_COLORS - 1;
+            if (ch < 0) ch = 0;
+            if (ch > 2) ch = 2;
+            if (k == SDLK_LEFTBRACKET || k == SDLK_RIGHTBRACKET || k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                int delta = (k == SDLK_LEFTBRACKET) ? -1 : 1;
+                int v = (int)ui->cfg.custom_rgb[row][ch] + delta;
+                if (v < 0) v = 0;
+                if (v > 63) v = 63;
+                ui->cfg.custom_rgb[row][ch] = (uint8_t)v;
+                ui->cfg.palette = ST3_PALETTE_ST3_CLASSIC;
+                snprintf(ui->setup_status, sizeof(ui->setup_status),
+                         "Color %02d: %02u,%02u,%02u", row,
+                         (unsigned)ui->cfg.custom_rgb[row][0],
+                         (unsigned)ui->cfg.custom_rgb[row][1],
+                         (unsigned)ui->cfg.custom_rgb[row][2]);
+                return;
+            }
+            if (k >= SDLK_0 && k <= SDLK_9) {
+                int d = (int)(k - SDLK_0);
+                int cur = (int)ui->cfg.custom_rgb[row][ch];
+                int nv = ui->hex_high ? (d * 10 + (cur % 10)) : ((cur / 10) * 10 + d);
+                if (nv > 63) nv = 63;
+                ui->cfg.custom_rgb[row][ch] = (uint8_t)nv;
+                ui->cfg.palette = ST3_PALETTE_ST3_CLASSIC;
+                ui->hex_high = !ui->hex_high;
+                snprintf(ui->setup_status, sizeof(ui->setup_status),
+                         "Color %02d: %02u,%02u,%02u", row,
+                         (unsigned)ui->cfg.custom_rgb[row][0],
+                         (unsigned)ui->cfg.custom_rgb[row][1],
+                         (unsigned)ui->cfg.custom_rgb[row][2]);
+                return;
+            }
+            return;
+        }
+        if (ui->setup_zone == SETUP_ZONE_DIRS) {
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                if (ui->setup_dir_row == 0) {
+                    prompt_open(ui, 15, 0, "Default Instrument directory:", ui->cfg.ins_dir);
+                } else {
+                    prompt_open(ui, 16, 0, "Default Song directory:", ui->cfg.song_dir);
+                }
+                return;
+            }
+            if (k == SDLK_BACKSPACE) {
+                if (ui->setup_dir_row == 0) ui->cfg.ins_dir[0] = '\0';
+                else ui->cfg.song_dir[0] = '\0';
+                snprintf(ui->setup_status, sizeof(ui->setup_status), "Directory cleared (S to save)");
+                return;
+            }
+            return;
+        }
+        if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+            int row = ui->setup_chord_row;
+            int col = ui->setup_chord_col;
+            if (row < 0) row = 0;
+            if (row >= ST3_CHORD_COUNT) row = ST3_CHORD_COUNT - 1;
+            if (col == 0) {
+                if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                    prompt_open(ui, 17, row, "Chord name (max 10 chars):", ui->cfg.chords[row].name);
+                } else if (k == SDLK_BACKSPACE) {
+                    ui->cfg.chords[row].name[0] = '\0';
+                }
+            } else if (col >= 1 && col <= ST3_CHORD_NOTES) {
+                if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                    prompt_open(ui, 18, row, "Chord note (C..B, C2..B2, or -):",
+                                st3_chord_note_name(ui->cfg.chords[row].notes[col - 1]));
+                    ui->input_sub = col - 1;
+                } else if (k == SDLK_PERIOD) {
+                    ui->cfg.chords[row].notes[col - 1] = -1;
+                }
+            }
             return;
         }
         return;
@@ -1500,17 +1837,38 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             else st3_engine_play_at(t.order, row);
         }
         break;
-    case SDLK_F8: st3_engine_stop(); break;
+    case SDLK_F8:
+        if (shift) {
+            reload_engine(doc);
+            copy_str_trunc(ui->notice, sizeof(ui->notice), "Reloaded sounds");
+        } else {
+            st3_engine_stop();
+        }
+        break;
     case SDLK_F9:
         if (alt && ui->page == UI_PAGE_PATTERN) st3_engine_toggle_mute(ui->cur_ch);
         else ui->page = shift ? UI_PAGE_SETUP : UI_PAGE_STATUS;
         break;
     case SDLK_F10:
         if (alt && ui->page == UI_PAGE_PATTERN) st3_engine_solo_channel(ui->cur_ch);
-        else ui->page = UI_PAGE_HELP;
+        else if (ui->page == UI_PAGE_HELP) {
+            if (ui->help_page == UI_HELP_F2_EFFECTS) ui->help_page = UI_HELP_F2_KEYS1;
+            else if (ui->help_page == UI_HELP_F2_KEYS1) ui->help_page = UI_HELP_F2_KEYS2;
+            else ui->page = ui->help_prev_page;
+        } else {
+            open_context_help(ui);
+        }
         break;
     case SDLK_SPACE:
-        if (ui->page == UI_PAGE_ORDERS && !ctrl && !alt &&
+        if (ui->page == UI_PAGE_SETUP && !ctrl && !alt &&
+            ui->setup_zone == SETUP_ZONE_CHORDS &&
+            ui->setup_chord_col >= 1 && ui->setup_chord_col <= ST3_CHORD_NOTES) {
+            int row = ui->setup_chord_row;
+            int j = ui->setup_chord_col - 1;
+            int v = (int)ui->cfg.chords[row].notes[j] + 1;
+            if (v > 23) v = -1;
+            ui->cfg.chords[row].notes[j] = (int8_t)v;
+        } else if (ui->page == UI_PAGE_ORDERS && !ctrl && !alt &&
             ((ui->f1_zone == F1_ZONE_CHANNELS && !ui->f1_ch_pan) ||
              (ui->f1_zone == F1_ZONE_GLOBALS && ui->f1_var_row >= 4 && ui->f1_var_row <= 9))) {
             adjust_f1_value(doc, ui, 1);
@@ -1586,7 +1944,15 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_LIBRARY) {
             if (ui->cur_ins > 1) ui->cur_ins--;
         } else if (ui->page == UI_PAGE_SETUP) {
-            apply_setup_change(doc, ui, -1);
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) apply_setup_change(doc, ui, -1);
+            else if (ui->setup_zone == SETUP_ZONE_COLORS) {
+                if (ui->setup_color_chan > 0) ui->setup_color_chan--;
+                ui->hex_high = true;
+            } else if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+                if (ui->setup_chord_col > 0) ui->setup_chord_col--;
+            }
+        } else if (ui->page == UI_PAGE_HELP) {
+            ui->help_page = (ui->help_page + UI_HELP_COUNT - 1) % UI_HELP_COUNT;
         } else {
             st3_engine_state_t t;
             st3_engine_get_state(&t);
@@ -1640,7 +2006,15 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             int max_slot = (doc && doc->ins_num < ST3DOC_MAX_INS) ? (int)doc->ins_num + 1 : ST3DOC_MAX_INS;
             if (ui->cur_ins < max_slot) ui->cur_ins++;
         } else if (ui->page == UI_PAGE_SETUP) {
-            apply_setup_change(doc, ui, 1);
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) apply_setup_change(doc, ui, 1);
+            else if (ui->setup_zone == SETUP_ZONE_COLORS) {
+                if (ui->setup_color_chan < 2) ui->setup_color_chan++;
+                ui->hex_high = true;
+            } else if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+                if (ui->setup_chord_col < ST3_CHORD_NOTES) ui->setup_chord_col++;
+            }
+        } else if (ui->page == UI_PAGE_HELP) {
+            ui->help_page = (ui->help_page + 1) % UI_HELP_COUNT;
         } else {
             st3_engine_state_t t;
             st3_engine_get_state(&t);
@@ -1686,7 +2060,15 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, -1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
-            if (ui->setup_row > 0) ui->setup_row--;
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) {
+                if (ui->setup_row > 0) ui->setup_row--;
+            } else if (ui->setup_zone == SETUP_ZONE_COLORS) {
+                if (ui->setup_color_row > 0) ui->setup_color_row--;
+            } else if (ui->setup_zone == SETUP_ZONE_DIRS) {
+                if (ui->setup_dir_row > 0) ui->setup_dir_row--;
+            } else if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+                if (ui->setup_chord_row > 0) ui->setup_chord_row--;
+            }
         } else if (ui->cur_row > 0) {
             ui->cur_row--;
         }
@@ -1723,7 +2105,15 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, 1, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
-            if (ui->setup_row < 5) ui->setup_row++;
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) {
+                if (ui->setup_row < 5) ui->setup_row++;
+            } else if (ui->setup_zone == SETUP_ZONE_COLORS) {
+                if (ui->setup_color_row + 1 < ST3_CUSTOM_COLORS) ui->setup_color_row++;
+            } else if (ui->setup_zone == SETUP_ZONE_DIRS) {
+                if (ui->setup_dir_row < 1) ui->setup_dir_row++;
+            } else if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+                if (ui->setup_chord_row + 1 < ST3_CHORD_COUNT) ui->setup_chord_row++;
+            }
         } else if (ui->cur_row < 63) {
             ui->cur_row++;
         }
@@ -1748,6 +2138,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             int step = (ui->beat_rows > 0) ? (ui->beat_rows * 4) : 16;
             if (step > 64) step = 64;
             ui->cur_row = ui->cur_row >= step ? ui->cur_row - step : 0;
+        } else if (ui->page == UI_PAGE_HELP) {
+            ui->help_page = (ui->help_page + UI_HELP_COUNT - 1) % UI_HELP_COUNT;
         } else {
             ui->cur_row = ui->cur_row >= 16 ? ui->cur_row - 16 : 0;
         }
@@ -1781,6 +2173,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             int step = (ui->beat_rows > 0) ? (ui->beat_rows * 4) : 16;
             if (step > 64) step = 64;
             ui->cur_row = ui->cur_row + step < 64 ? ui->cur_row + step : 63;
+        } else if (ui->page == UI_PAGE_HELP) {
+            ui->help_page = (ui->help_page + 1) % UI_HELP_COUNT;
         } else {
             ui->cur_row = ui->cur_row + 16 < 64 ? ui->cur_row + 16 : 63;
         }
@@ -1802,7 +2196,12 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
             }
         }
         else if (ui->page == UI_PAGE_LIBRARY) ui_browser_move(&ui->lib_browser, -UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
-        else if (ui->page == UI_PAGE_SETUP) ui->setup_row = 0;
+        else if (ui->page == UI_PAGE_SETUP) {
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) ui->setup_row = 0;
+            else if (ui->setup_zone == SETUP_ZONE_COLORS) ui->setup_color_row = 0;
+            else if (ui->setup_zone == SETUP_ZONE_DIRS) ui->setup_dir_row = 0;
+            else if (ui->setup_zone == SETUP_ZONE_CHORDS) ui->setup_chord_row = 0;
+        }
         else st3_engine_goto(0, 0);
         ui->hex_high = true;
         break;
@@ -1827,7 +2226,10 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_LIBRARY) {
             ui_browser_move(&ui->lib_browser, UI_BROWSER_MAX_ENTRIES, UI_LIB_VISIBLE_ROWS);
         } else if (ui->page == UI_PAGE_SETUP) {
-            ui->setup_row = 5;
+            if (ui->setup_zone == SETUP_ZONE_SETTINGS) ui->setup_row = 5;
+            else if (ui->setup_zone == SETUP_ZONE_COLORS) ui->setup_color_row = ST3_CUSTOM_COLORS - 1;
+            else if (ui->setup_zone == SETUP_ZONE_DIRS) ui->setup_dir_row = 1;
+            else if (ui->setup_zone == SETUP_ZONE_CHORDS) ui->setup_chord_row = ST3_CHORD_COUNT - 1;
         }
         ui->hex_high = true;
         break;
@@ -1837,6 +2239,8 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
         } else if (ui->page == UI_PAGE_INSTRUMENTS) {
             ui->f3_zone = (ui->f3_zone == F3_ZONE_LIST) ? F3_ZONE_SUBWIN : F3_ZONE_LIST;
             clamp_f3_subwin_field(doc, ui);
+        } else if (ui->page == UI_PAGE_SETUP) {
+            ui->setup_zone = (ui->setup_zone + (shift ? -1 : 1) + SETUP_ZONE_COUNT) % SETUP_ZONE_COUNT;
         } else {
             ui->cur_ch = (ui->cur_ch + (shift ? -1 : 1) + 32) % 32;
             ui_sync_pattern_scroll(ui);
@@ -1848,11 +2252,49 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
     case SDLK_PLUS: case SDLK_KP_PLUS: case SDLK_EQUALS:
         if (ui->page == UI_PAGE_ORDERS) adjust_f1_value(doc, ui, 1);
         else if (ui->page == UI_PAGE_INSTRUMENTS) adjust_instrument_param(doc, ui, 1, shift);
+        else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_COLORS) {
+            int row = ui->setup_color_row;
+            for (int c = 0; c < 3; c++) {
+                int v = (int)ui->cfg.custom_rgb[row][c] + 1;
+                ui->cfg.custom_rgb[row][c] = (uint8_t)(v > 63 ? 63 : v);
+            }
+            ui->cfg.palette = ST3_PALETTE_ST3_CLASSIC;
+            snprintf(ui->setup_status, sizeof(ui->setup_status),
+                     "Color %02d: %02u,%02u,%02u", row,
+                     (unsigned)ui->cfg.custom_rgb[row][0],
+                     (unsigned)ui->cfg.custom_rgb[row][1],
+                     (unsigned)ui->cfg.custom_rgb[row][2]);
+        } else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_CHORDS &&
+                   ui->setup_chord_col >= 1 && ui->setup_chord_col <= ST3_CHORD_NOTES) {
+            int row = ui->setup_chord_row, j = ui->setup_chord_col - 1;
+            int v = (int)ui->cfg.chords[row].notes[j] + 1;
+            if (v > 23) v = -1;
+            ui->cfg.chords[row].notes[j] = (int8_t)v;
+        }
         else if (ui->edit_step < 16) ui->edit_step++;
         break;
     case SDLK_MINUS: case SDLK_KP_MINUS:
         if (ui->page == UI_PAGE_ORDERS) adjust_f1_value(doc, ui, -1);
         else if (ui->page == UI_PAGE_INSTRUMENTS) adjust_instrument_param(doc, ui, -1, shift);
+        else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_COLORS) {
+            int row = ui->setup_color_row;
+            for (int c = 0; c < 3; c++) {
+                int v = (int)ui->cfg.custom_rgb[row][c] - 1;
+                ui->cfg.custom_rgb[row][c] = (uint8_t)(v < 0 ? 0 : v);
+            }
+            ui->cfg.palette = ST3_PALETTE_ST3_CLASSIC;
+            snprintf(ui->setup_status, sizeof(ui->setup_status),
+                     "Color %02d: %02u,%02u,%02u", row,
+                     (unsigned)ui->cfg.custom_rgb[row][0],
+                     (unsigned)ui->cfg.custom_rgb[row][1],
+                     (unsigned)ui->cfg.custom_rgb[row][2]);
+        } else if (ui->page == UI_PAGE_SETUP && ui->setup_zone == SETUP_ZONE_CHORDS &&
+                   ui->setup_chord_col >= 1 && ui->setup_chord_col <= ST3_CHORD_NOTES) {
+            int row = ui->setup_chord_row, j = ui->setup_chord_col - 1;
+            int v = (int)ui->cfg.chords[row].notes[j] - 1;
+            if (v < -1) v = 23;
+            ui->cfg.chords[row].notes[j] = (int8_t)v;
+        }
         else if (ui->edit_step > 0) ui->edit_step--;
         break;
     case SDLK_INSERT:
@@ -1919,6 +2361,18 @@ static void handle_page_key(SDL_Keycode k, bool ctrl, bool alt, bool shift, int 
                     }
                 }
             }
+        } else if (ui->page == UI_PAGE_SETUP && !ctrl && !alt) {
+            if (ui->setup_zone == SETUP_ZONE_DIRS) {
+                if (ui->setup_dir_row == 0) ui->cfg.ins_dir[0] = '\0';
+                else ui->cfg.song_dir[0] = '\0';
+                snprintf(ui->setup_status, sizeof(ui->setup_status), "Directory cleared (S to save)");
+            } else if (ui->setup_zone == SETUP_ZONE_CHORDS) {
+                if (ui->setup_chord_col == 0) {
+                    ui->cfg.chords[ui->setup_chord_row].name[0] = '\0';
+                } else if (ui->setup_chord_col >= 1 && ui->setup_chord_col <= ST3_CHORD_NOTES) {
+                    ui->cfg.chords[ui->setup_chord_row].notes[ui->setup_chord_col - 1] = -1;
+                }
+            }
         } else if (ui->page == UI_PAGE_PATTERN && doc->data) {
             if (ctrl) {
                 if (st3_doc_delete_pattern(doc, ui->cur_pat) == 0) {
@@ -1969,8 +2423,18 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
     SDL_Keycode k = e->key.keysym.sym;
     int nib = ui_hex_nibble(k, mod);
 
+    if (ui->confirm_kind != UI_CONFIRM_NONE) {
+        handle_confirm_key(k, doc, ui, module_path_buf, module_path_cap, module_path, running);
+        return;
+    }
+    if (ui->length_modal_open) {
+        if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+            ui->length_modal_open = false;
+        }
+        return;
+    }
     if (ctrl && k == SDLK_q) {
-        *running = false;
+        request_quit(doc, ui, running);
         return;
     }
     if (ui->input_active) {
@@ -2010,8 +2474,14 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
         return;
     }
     if (k == SDLK_ESCAPE) {
+        if (ui->page == UI_PAGE_HELP) {
+            ui->page = ui->help_prev_page;
+            return;
+        }
         ui->menu_open = true;
         ui->menu_sel = 0;
+        ui->menu_sub = UI_MENU_SUB_NONE;
+        ui->menu_sub_sel = 0;
         return;
     }
     handle_page_key(k, ctrl, alt, shift, nib, doc, ui);

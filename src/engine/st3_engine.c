@@ -220,17 +220,19 @@ int st3_engine_patch_globals(uint8_t init_speed, uint8_t init_tempo, uint8_t glo
             song.header.name[i] = name[i];
         }
     }
-    if (init_speed > 0) setspeed(init_speed);
     g_last_tempo = init_tempo ? init_tempo : 125;
-    if (audio.bpm2SamplesPerTickInt[g_last_tempo] != 0) settempo((uint8_t)g_last_tempo);
-    setglobalvol((int8_t)gvol);
-    for (int i = 0; i < ACHANNELS; i++) {
-        if (song._zchn[i].achannelused) {
-            if (i >= 16 && i <= 24) song._zchn[i].addherzretrigvol = 1;
-            setvol(&song._zchn[i]);
+    if (audio.playing) {
+        if (init_speed > 0) setspeed(init_speed);
+        if (audio.bpm2SamplesPerTickInt[g_last_tempo] != 0) settempo((uint8_t)g_last_tempo);
+        setglobalvol((int8_t)gvol);
+        for (int i = 0; i < ACHANNELS; i++) {
+            if (song._zchn[i].achannelused) {
+                if (i >= 16 && i <= 24) song._zchn[i].addherzretrigvol = 1;
+                setvol(&song._zchn[i]);
+            }
         }
+        updateregs();
     }
-    updateregs();
     unlockMixer();
     return 0;
 }
@@ -255,10 +257,12 @@ int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ult
     } else {
         audio.mastermul = mm;
     }
-    if (audio.soundcardtype == SOUNDCARD_SBPRO) {
-        SBPro_Init(audio.outputFreq, stereo ? 210u : 233u);
-    } else if (audio.soundcardtype == SOUNDCARD_GUS) {
-        gcmd_setstereo();
+    if (audio.playing) {
+        if (audio.soundcardtype == SOUNDCARD_SBPRO) {
+            SBPro_Init(audio.outputFreq, stereo ? 210u : 233u);
+        } else if (audio.soundcardtype == SOUNDCARD_GUS) {
+            gcmd_setstereo();
+        }
     }
 
     song.header.flags = flags;
@@ -277,7 +281,7 @@ int st3_engine_patch_header_opts(uint8_t master_vol, uint16_t flags, uint8_t ult
     if (ultraclick == 16u || ultraclick == 24u || ultraclick == 32u) {
         song.header.ultraclick = ultraclick;
     }
-    updateregs();
+    if (audio.playing) updateregs();
     unlockMixer();
     return 0;
 }
@@ -304,7 +308,7 @@ int st3_engine_patch_channels(const uint8_t channels[32], bool has_default_pan, 
             song._zchn[i].apanpos = 0;
         }
     }
-    updateregs();
+    if (audio.playing) updateregs();
     unlockMixer();
     return 0;
 }

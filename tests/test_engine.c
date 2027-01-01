@@ -297,8 +297,24 @@ int main(int argc, char **argv) {
     st3_audio_reopen();
     if (check(strcmp(st3_audio_device_name(), "default") == 0, "reopen preserves default device")) return 1;
 
-    /* 2. Repeated reloads while playing + load-failure recovery */
+    /* 2. Pre-play GUS live-patch regression (before first zplaysong sets g_maxvoices) */
     if (check(st3_engine_load_s3m_file(note_path) == 0, "load note.s3m")) return 1;
+    {
+        uint8_t pre_ch[32];
+        uint8_t pre_pan[32];
+        memset(pre_ch, 255, sizeof(pre_ch));
+        memset(pre_pan, 0, sizeof(pre_pan));
+        pre_ch[0] = 0; pre_ch[1] = 8;
+        pre_pan[0] = 0x23u; pre_pan[1] = 0x2Cu;
+        if (check(st3_engine_patch_globals(7, 130, 50, "PrePlay") == 0, "pre-play patch_globals")) return 1;
+        if (check(st3_engine_patch_header_opts(0x80u | 0x30u, 8u, 16u) == 0, "pre-play patch_header_opts")) return 1;
+        if (check(st3_engine_patch_channels(pre_ch, true, pre_pan) == 0, "pre-play patch_channels")) return 1;
+        st3_engine_get_state(&st);
+        if (check(st.flags == 8 && !st.playing, "pre-play header flags updated while stopped")) return 1;
+        if (check(st3_engine_load_s3m_file(note_path) == 0, "reload note.s3m after pre-play patch")) return 1;
+    }
+
+    /* Repeated reloads while playing + load-failure recovery */
     st3_engine_play(0);
     for (int i = 0; i < 5; i++) {
         if (check(st3_engine_load_s3m_file(note_path) == 0, "reload note.s3m")) return 1;

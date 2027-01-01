@@ -102,4 +102,28 @@ uint32_t st3_doc_c2spd_for_note(uint32_t cur_c2spd, uint8_t note);
 int st3_doc_set_header(st3_doc_t *doc); /* apply header/globals/flags/ultraclick/channels to data buffer */
 const char *st3_doc_channel_label(uint8_t ch_setting);
 
+typedef struct {
+    size_t pattern_bytes;
+    size_t sample_bytes;
+    size_t instrument_bytes;
+    size_t header_bytes;
+    size_t song_bytes;
+    size_t total_file_bytes;
+    int active_orders;
+    int used_samples;
+    int used_adlib;
+} st3_doc_mem_stats_t;
+
+typedef struct {
+    int orders_played;
+    int rows_played;
+    int total_seconds;
+    int minutes;
+    int seconds;
+    bool looped;
+} st3_doc_length_info_t;
+
+int st3_doc_memory_stats(const st3_doc_t *doc, st3_doc_mem_stats_t *out);
+int st3_doc_approx_length(const st3_doc_t *doc, st3_doc_length_info_t *out);
+
 #endif

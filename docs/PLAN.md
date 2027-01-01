@@ -109,14 +109,14 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 | Screen / Area | Current `st3-clone` | ST3.21 Parity Target |
 |---|---|---|
-| **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 4 presets, thin/bold), unified top header | Exact 13-color RGB (`0..63`) custom palette editor in `Shift+F9` + live `Chord` / `FreeMem` parity |
+| **Display Grid & Theme** | 80×50 CP437 8×8 self-authored font, 3D beveled `ST3 Classic` tan/olive default (+ 13-color RGB `0..63` editor, 4 presets, thin/bold), unified top header | Complete (Phase 7d; live `Chord`/`FreeMem` in Phase 8) |
 | **F1 — Order List & Variables** | 32-row decimal orders, 32-ch mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + flags, inline `Song` box, `G`/`Enter` jump, live sync | Complete (Phase 7a) |
 | **F2 — Pattern Editor** | 5 ch × 32 rows, S3M channel labels (`01: L1`..), 10-col tabs, solid dividers, `.00`/`^^.`, configurable beat shading (`Ctrl+1..9`/`Ctrl+0`/`Ctrl+B`), live edit mask (`,`) & polychannel (`Alt+N`/`M`), stationary channels (`Alt+T`/`Alt+R`), `MOD edit mode` red warning highlight | Complete (Phase 7b) |
 | **F2 — Editing & Area Commands** | Basic QWERTY notes, `.`, `A-Z`, `[/]`, 9 block ops, `Alt+M/S/0` mute/solo | Full `ST3.DOC` §§ 3.2.2–3.2.4 set: `,`, `.`, `1` key-off, `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, Chord mode, Default note playing (`Shift+Q..L`), Polychannel (`Alt+N`/`Bksp`), full `Alt+D`/`L`/`M`/`H`/`Y`/`X`/`V`/`W`/`S`/`I`/`J`/`F`/`G`/`K` area ops, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, `Ctrl+Enter`/`Ctrl+Bksp` pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y` |
 | **F3 — Instrument List** | 32-row list (`Name`/`Type`/`Vol`/`C4Spd`/`TM`/`T`) + interactive right subwindow (`Tab`), green PCM waveform oscilloscope with loop ticks, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor | Complete (Phase 7c) |
 | **F4 — Instrument Library** | Dual-pane 28-row ST3 library with `SCRS`/`SCRI`/`WAV` header inspection, `.smp`/`.s3i`/`.wav`, `Alt+G` cd, `F3 -> Enter` round-trip (direct `F4` QoL kept) | Complete (Phase 7c) |
 | **F5 — InfoPage** | Static module metadata | Live 4/8/16 VU equalizers (`4`/`8`/`6`, `Up`/`Down`) + bottom modes (`PgUp`/`PgDn`: `None`, `Track-5`, `Track-8`, `Track-18`, `ChannelScope`, `SOutputScope`, `NoteSpectrum`, `NoteDots8`, `Values`), `Ctrl+T`, `Alt+S`, `Left`/`Right`, `+/-` |
-| **F9 / Shift+F9 / F10 / Esc** | Basic status, Setup (6 rows + device), single help screen, 6-item Esc menu | `F9` song memory breakdown + engine status; `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmation dialogs + UI `Ctrl+P` length dialog stopping playback per `WHATSNEW.321` |
+| **F9 / Shift+F9 / F10 / Esc** | `F9` memory breakdown + engine status; `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; context-sensitive `F10` Quickhelp (6 pages); authentic 10-item `Esc` Main Menu + `File`/`Play`/`Misc` submenus + dirty/overwrite confirmations + UI `Ctrl+P` length dialog (stops playback per `WHATSNEW.321`) | Complete (Phase 7d) |
 | **Playback & S3M Format** | 9-effect parity checks on vendored `st3play` | Full S3M header flags/channels/panning, `.SMP`/`.S3I` (`SCRS`/`SCRI`) I/O, complete `A`–`Z`/`S1x`–`SEx` parity matrix, DOSBox/DOSBox-X golden WAV comparisons (`ARMANI.S3M`, `EXAMPLE.SMP`, synthetic test modules across GUS, SB Pro, OPL2), and evaluation of `st3play` hardening vs native replayer work (including AdLib percussion drums 3–7) |
 
 ## Milestones
@@ -156,7 +156,7 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 - [x] `F1` Order List & Variables: 32-row decimal orders, 32-channel mapping (`L1..R8`/`A1..A9`/`--`) + default pan (`defaultpan252`), full `Init`/`Current` Global Variables + header flags, inline `Song` box, `G` jump-to-pattern, and live engine sync (plus S3M channel labels in `F2`).
 - [x] `F2` Pattern Editor layout: 5-channel × 32-row grid, configurable beat shading (`Ctrl+1..9`/`Ctrl+0`/`Ctrl+B`), bottom edit mask & polychannel `M` indicators, stationary channels (`Alt+T`/`Alt+R`), and `MOD edit mode` highlight.
 - [x] `F3` Instrument List & `F4` Library: 32-row list + right subwindow (`Tab`), `T`/`TM` test columns, ST3 `.SMP`/`.S3I` (`SCRS`/`SCRI`) load/save (`Alt+O`/`Alt+W`), sample tools (`Alt+M`/`A`/`X`/`S`/`V`, loop-end cut, C4Spd `+ - * /`), full OPL2 FM bitfield editor, and dual-pane `F4` Library (`Alt+G`).
-- [ ] `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog (stopping playback per `WHATSNEW.321`).
+- [x] `Shift+F9` 13-color RGB (`0..63`) palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog (stopping playback per `WHATSNEW.321`).
 
 #### Phase 8 — ST3 Keybinding & Pattern Editing Parity
 - [ ] Complete `F2` entry/navigation bindings: edit mask (`,`, `.`, `1` key-off), `*`/`/`, `<`/`>`, keypad `+/-`, `{`/`}`, `Alt+0..8` skip, `Ins`/`Del` & `Shift+Ins`/`Shift+Del`, `Enter` pick up, `4`/`8` note/row audition, 3-stage `Home`/`End`, `Ctrl+Home`/`Ctrl+End`.
@@ -186,6 +186,6 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 ## Immediate Next Implementation Steps
 
-1. Implement **Phase 7d** (`Shift+F9` 13-color RGB `0..63` palette editor, Editing Chords table, default Song/Instrument dirs + SDL audio/scale/preset QoL; `F9` memory/engine stats; context-sensitive `F10` Quickhelp pages; authentic `Esc` Main Menu + confirmations + UI `Ctrl+P` length dialog stopping playback per `WHATSNEW.321`).
-2. Progress through **Phases 8–9** (full ST3 editing/area keybindings, `F5` InfoPage live visualizations, and DOSBox/DOSBox-X playback parity testing).
-3. Verify Linux/macOS/Windows GitHub Actions CI runs for `main` (pushed at `bee8e4b`).
+1. Implement **Phase 8** (full ST3 `F2` editing/navigation keys, area/block commands, `Alt+F1..F8`/`Alt+F9`/`Alt+F10` mutes, Chord mode using the `Shift+F9` chords table, Default note playing `Shift+Q..L`, Polychannel refinements, and pattern snapshot undo alongside `Ctrl+Z`/`Ctrl+Y`).
+2. Implement **Phase 9** (`F5` InfoPage live VU/scopes and DOSBox/DOSBox-X playback parity harness).
+3. Verify Linux/macOS/Windows GitHub Actions CI runs for `main`.

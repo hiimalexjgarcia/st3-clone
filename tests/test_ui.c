@@ -404,7 +404,21 @@ static int test_config(void) {
     st3_config_defaults(&cfg);
     if (check(cfg.soundcard == 0 && cfg.mix_rate == 44100 && cfg.mix_buffer_frames == 1024 &&
               cfg.palette == ST3_PALETTE_ST3_CLASSIC && !cfg.font_bold && cfg.window_scale == 1 &&
-              cfg.audio_device[0] == '\0', "config defaults")) {
+              cfg.audio_device[0] == '\0' && cfg.song_dir[0] == '\0' && cfg.ins_dir[0] == '\0' &&
+              cfg.custom_rgb[2][0] == 41 && cfg.custom_rgb[2][1] == 36 && cfg.custom_rgb[2][2] == 21 &&
+              strcmp(cfg.chords[0].name, "Major") == 0 && cfg.chords[0].notes[1] == 4 &&
+              strcmp(cfg.chords[4].name, "Major3") == 0 && cfg.chords[4].notes[3] == 12 &&
+              cfg.chords[5].notes[0] == -1, "config defaults")) {
+        return 1;
+    }
+    if (check(strcmp(st3_chord_note_name(-1), "-") == 0 &&
+              strcmp(st3_chord_note_name(0), "C") == 0 &&
+              strcmp(st3_chord_note_name(3), "D#") == 0 &&
+              strcmp(st3_chord_note_name(12), "C2") == 0 &&
+              st3_chord_parse_note("-") == -1 &&
+              st3_chord_parse_note("c#2") == 13 &&
+              st3_chord_parse_note("E#") == -2 &&
+              st3_chord_parse_note("Z") == -2, "chord note helpers")) {
         return 1;
     }
 
@@ -430,6 +444,12 @@ static int test_config(void) {
     cfg.font_bold = true;
     cfg.window_scale = 2;
     snprintf(cfg.audio_device, sizeof(cfg.audio_device), "Built-in Audio Stereo");
+    snprintf(cfg.song_dir, sizeof(cfg.song_dir), "/tmp/songs");
+    snprintf(cfg.ins_dir, sizeof(cfg.ins_dir), "/tmp/ins");
+    cfg.custom_rgb[2][0] = 50; cfg.custom_rgb[2][1] = 40; cfg.custom_rgb[2][2] = 30;
+    snprintf(cfg.chords[5].name, sizeof(cfg.chords[5].name), "Sus4");
+    cfg.chords[5].notes[0] = 0; cfg.chords[5].notes[1] = 5;
+    cfg.chords[5].notes[2] = 7; cfg.chords[5].notes[3] = -1;
 
     if (check(st3_config_save(&cfg, cfg_path) == 0, "config save creates parent dirs")) {
         rc = 1;
@@ -443,7 +463,13 @@ static int test_config(void) {
     }
     if (check(loaded.soundcard == -1 && loaded.mix_rate == 48000 && loaded.mix_buffer_frames == 512 &&
               loaded.palette == ST3_PALETTE_AMBER && loaded.font_bold && loaded.window_scale == 2 &&
-              strcmp(loaded.audio_device, "Built-in Audio Stereo") == 0, "config roundtrip")) {
+              strcmp(loaded.audio_device, "Built-in Audio Stereo") == 0 &&
+              strcmp(loaded.song_dir, "/tmp/songs") == 0 &&
+              strcmp(loaded.ins_dir, "/tmp/ins") == 0 &&
+              loaded.custom_rgb[2][0] == 50 && loaded.custom_rgb[2][1] == 40 && loaded.custom_rgb[2][2] == 30 &&
+              strcmp(loaded.chords[5].name, "Sus4") == 0 &&
+              loaded.chords[5].notes[0] == 0 && loaded.chords[5].notes[1] == 5 &&
+              loaded.chords[5].notes[2] == 7 && loaded.chords[5].notes[3] == -1, "config roundtrip")) {
         rc = 1;
         goto cleanup;
     }
@@ -460,7 +486,9 @@ static int test_config(void) {
           "palette = green\r\n"
           "font_bold = false\r\n"
           "window_scale = 9\r\n"
-          "audio_device =  My DAC 2  \r\n", f);
+          "audio_device =  My DAC 2  \r\n"
+          "color_02 = 99, -5, 63\r\n"
+          "chord_6 = Dim|C,D#,F#,A\r\n", f);
     fclose(f);
 
     if (check(st3_config_load(&loaded, cfg_path) == 0, "config load clamped")) {
@@ -469,7 +497,11 @@ static int test_config(void) {
     }
     if (check(loaded.soundcard == 1 && loaded.mix_rate == 192000 && loaded.mix_buffer_frames == 128 &&
               loaded.palette == ST3_PALETTE_GREEN && !loaded.font_bold && loaded.window_scale == 3 &&
-              strcmp(loaded.audio_device, "My DAC 2") == 0, "config clamp/parse tokens")) {
+              strcmp(loaded.audio_device, "My DAC 2") == 0 &&
+              loaded.custom_rgb[2][0] == 63 && loaded.custom_rgb[2][1] == 0 && loaded.custom_rgb[2][2] == 63 &&
+              strcmp(loaded.chords[6].name, "Dim") == 0 &&
+              loaded.chords[6].notes[0] == 0 && loaded.chords[6].notes[1] == 3 &&
+              loaded.chords[6].notes[2] == 6 && loaded.chords[6].notes[3] == 9, "config clamp/parse tokens")) {
         rc = 1;
         goto cleanup;
     }

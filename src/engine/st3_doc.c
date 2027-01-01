@@ -1242,3 +1242,157 @@ const char *st3_doc_channel_label(uint8_t ch_setting) {
     if (ch_setting >= 128u || ch_setting >= 30u) return "(--)";
     return LABELS[ch_setting];
 }
+
+static size_t packed_pattern_size(const st3_doc_t *doc, int pat) {
+    if (doc->patterns && pat >= 0 && pat < doc->pat_num) {
+        size_t n = 2u; /* 2-byte S3M packed length prefix */
+        const st3_cell_t *base = doc->patterns + (size_t)pat * 64u * 32u;
+        for (int row = 0; row < 64; row++) {
+            for (int ch = 0; ch < 32; ch++) {
+                const st3_cell_t *c = base + (size_t)row * 32u + (size_t)ch;
+                uint8_t mask = 0;
+                if (c->note != ST3DOC_NOTE_NONE || c->ins != 0) mask |= 32u;
+                if (c->vol != ST3DOC_VOL_NONE) mask |= 64u;
+                if (c->cmd != 0 || c->info != 0) mask |= 128u;
+                if (!mask) continue;
+                n += 1u;
+                if (mask & 32u) n += 2u;
+                if (mask & 64u) n += 1u;
+                if (mask & 128u) n += 2u;
+            }
+            n += 1u; /* row terminator 0 */
+        }
+        return n;
+    }
+    if (doc->data && pat >= 0 && pat < doc->pat_num) {
+        uint16_t pp = doc->pat_ptr[pat];
+        size_t off = (size_t)pp * 16u;
+        if (pp != 0 && off + 2u <= doc->len) {
+            size_t plen = (size_t)rd16(doc->data + off);
+            if (plen > doc->len - off) plen = doc->len - off;
+            return plen;
+        }
+    }
+    return 0u;
+}
+
+int st3_doc_memory_stats(const st3_doc_t *doc, st3_doc_mem_stats_t *out) {
+    if (!doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    for (int i = 0; i < (int)doc->ord_num && i < ST3DOC_MAX_ORDERS; i++) {
+        uint8_t ov = doc->orders[i];
+        if (ov == 255u) break;
+        if (ov < 254u) out->active_orders++;
+    }
+    for (int p = 0; p < (int)doc->pat_num; p++) {
+        out->pattern_bytes += packed_pattern_size(doc, p);
+    }
+    if (doc->data) {
+        for (int ins = 1; ins <= (int)doc->ins_num && ins <= ST3DOC_MAX_INS; ins++) {
+            uint16_t pp = doc->ins_ptr[ins - 1];
+            size_t off = (size_t)pp * 16u;
+            if (pp == 0 || off + 80u > doc->len) continue;
+            const uint8_t *ib = doc->data + off;
+            uint8_t type = ib[0];
+            if (type == 1u) {
+                out->used_samples++;
+                uint32_t smem = ((uint32_t)ib[13] << 16) | (uint32_t)rd16(ib + 14);
+                size_t soff = (size_t)smem * 16u;
+                uint32_t raw_len = rd32(ib + 16);
+                uint8_t sflags = ib[31];
+                size_t bpc = ((sflags & 4u) ? 2u : 1u) * ((sflags & 2u) ? 2u : 1u);
+                if (smem != 0 && soff < doc->len) {
+                    uint64_t need = (uint64_t)raw_len * (uint64_t)bpc;
+                    size_t avail = doc->len - soff;
+                    out->sample_bytes += (need <= (uint64_t)avail) ? (size_t)need : avail;
+                }
+            } else if (type >= 2u && type <= 7u) {
+                out->used_adlib++;
+            }
+        }
+    }
+    out->instrument_bytes = (size_t)doc->ins_num * 80u;
+    out->header_bytes = 0x60u + (size_t)doc->ord_num + (size_t)doc->ins_num * 2u +
+                        (size_t)doc->pat_num * 2u + (doc->has_default_pan ? 32u : 0u);
+    out->song_bytes = out->pattern_bytes + out->sample_bytes;
+    out->total_file_bytes = doc->len;
+    return 0;
+}
+
+int st3_doc_approx_length(const st3_doc_t *doc, st3_doc_length_info_t *out) {
+    if (!doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (doc->ord_num == 0) return 0;
+
+    bool visited[ST3DOC_MAX_ORDERS];
+    memset(visited, 0, sizeof(visited));
+
+    int spd = doc->init_speed ? (int)doc->init_speed : 6;
+    int tmp = (doc->init_tempo >= 0x20u) ? (int)doc->init_tempo : 125;
+    double sec = 0.0;
+    int oi = 0;
+    int start_row = 0;
+    int steps = 0;
+
+    while (oi >= 0 && oi < (int)doc->ord_num && oi < ST3DOC_MAX_ORDERS && steps < ST3DOC_MAX_ORDERS) {
+        uint8_t ov = doc->orders[oi];
+        if (ov == 255u) break;
+        if (ov == 254u) {
+            oi++;
+            steps++;
+            continue;
+        }
+        if (visited[oi]) {
+            out->looped = true;
+            break;
+        }
+        visited[oi] = true;
+        steps++;
+        out->orders_played++;
+
+        if (!doc->patterns || ov >= doc->pat_num) {
+            oi++;
+            start_row = 0;
+            continue;
+        }
+
+        int next_oi = oi + 1;
+        int next_row = 0;
+        int r = start_row;
+        start_row = 0;
+        const st3_cell_t *pbase = doc->patterns + (size_t)ov * 64u * 32u;
+
+        while (r < 64) {
+            int jump_ord = -1;
+            int brk_row = -1;
+            const st3_cell_t *rbase = pbase + (size_t)r * 32u;
+            for (int ch = 0; ch < 32; ch++) {
+                uint8_t cmd = rbase[ch].cmd;
+                uint8_t info = rbase[ch].info;
+                if (cmd == 1u && info > 0u) spd = (int)info;
+                else if (cmd == 20u && info >= 0x20u) tmp = (int)info;
+                else if (cmd == 2u) jump_ord = (int)info;
+                else if (cmd == 3u) {
+                    int bcd = ((int)(info >> 4) * 10) + (int)(info & 0x0Fu);
+                    if (bcd > 63) bcd = 63;
+                    brk_row = bcd;
+                }
+            }
+            if (tmp > 0) sec += (double)spd * 2.5 / (double)tmp;
+            out->rows_played++;
+            if (jump_ord >= 0 || brk_row >= 0) {
+                if (jump_ord >= 0) next_oi = jump_ord;
+                if (brk_row >= 0) next_row = brk_row;
+                break;
+            }
+            r++;
+        }
+        oi = next_oi;
+        start_row = next_row;
+    }
+
+    out->total_seconds = (int)sec;
+    out->minutes = out->total_seconds / 60;
+    out->seconds = out->total_seconds % 60;
+    return 0;
+}

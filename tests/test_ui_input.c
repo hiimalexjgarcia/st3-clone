@@ -342,11 +342,19 @@ static void send_key_no_end(harness_t *h, SDL_Keycode sym, SDL_Keymod mod) {
 }
 
 static void send_text(harness_t *h, const char *text) {
-    SDL_Event e;
-    memset(&e, 0, sizeof(e));
-    e.type = SDL_TEXTINPUT;
-    snprintf(e.text.text, sizeof(e.text.text), "%s", text);
-    ui_handle_event(&e, &h->doc, &h->ui, h->path_buf, sizeof(h->path_buf), &h->path_ptr, &h->running);
+    size_t len = strlen(text);
+    size_t pos = 0;
+    while (pos < len) {
+        SDL_Event e;
+        memset(&e, 0, sizeof(e));
+        e.type = SDL_TEXTINPUT;
+        size_t chunk = len - pos;
+        if (chunk >= sizeof(e.text.text)) chunk = sizeof(e.text.text) - 1u;
+        memcpy(e.text.text, text + pos, chunk);
+        e.text.text[chunk] = '\0';
+        ui_handle_event(&e, &h->doc, &h->ui, h->path_buf, sizeof(h->path_buf), &h->path_ptr, &h->running);
+        pos += chunk;
+    }
 }
 
 static int write_minimal_wav(const char *path) {
@@ -865,11 +873,11 @@ static int test_menu_save_export_and_setup(void) {
     send_key(&h, SDLK_s, KMOD_CTRL);
     if (check(!h.doc.dirty && g_mock.load_mem_calls == 0, "Ctrl+S saves without reload")) rc = 1;
 
-    /* Esc menu wrap mod 6 + E opens Export WAV dialog */
+    /* Esc 10-item menu wrap mod 10 + E opens Export WAV dialog */
     send_key(&h, SDLK_ESCAPE, KMOD_NONE);
-    if (check(h.ui.menu_open && h.ui.menu_sel == 0, "Esc opens menu")) rc = 1;
+    if (check(h.ui.menu_open && h.ui.menu_sel == 0 && h.ui.menu_sub == UI_MENU_SUB_NONE, "Esc opens menu")) rc = 1;
     send_key(&h, SDLK_UP, KMOD_NONE);
-    if (check(h.ui.menu_sel == 5, "menu Up wraps to 5")) rc = 1;
+    if (check(h.ui.menu_sel == 9, "menu Up wraps to 9")) rc = 1;
     send_key(&h, SDLK_DOWN, KMOD_NONE);
     if (check(h.ui.menu_sel == 0, "menu Down wraps to 0")) rc = 1;
     send_key(&h, SDLK_e, KMOD_NONE);
@@ -1045,6 +1053,217 @@ static int test_pattern_phase7b(void) {
     return rc;
 }
 
+static int test_phase7d_setup_help_menu_and_confirms(void) {
+    char root[260];
+    if (check(make_temp_dir("st3-ui-p7d", root) == 0, "p7d make_temp_dir")) return 1;
+    char cfg_path[320], existing_s3m[320], existing_wav[320];
+#ifdef _WIN32
+    snprintf(cfg_path, sizeof(cfg_path), "%s\\cfg.ini", root);
+    snprintf(existing_s3m, sizeof(existing_s3m), "%s\\other.s3m", root);
+    snprintf(existing_wav, sizeof(existing_wav), "%s\\out.wav", root);
+#else
+    snprintf(cfg_path, sizeof(cfg_path), "%s/cfg.ini", root);
+    snprintf(existing_s3m, sizeof(existing_s3m), "%s/other.s3m", root);
+    snprintf(existing_wav, sizeof(existing_wav), "%s/out.wav", root);
+#endif
+    FILE *ef = fopen(existing_s3m, "wb");
+    if (ef) { fputs("x", ef); fclose(ef); }
+    ef = fopen(existing_wav, "wb");
+    if (ef) { fputs("x", ef); fclose(ef); }
+
+    harness_t h;
+    harness_init(&h);
+    snprintf(h.ui.cfg_path, sizeof(h.ui.cfg_path), "%s", cfg_path);
+    int rc = 0;
+
+    /* Shift+F9: Tab through SETTINGS -> COLORS -> DIRS -> CHORDS */
+    send_key(&h, SDLK_F9, KMOD_SHIFT);
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.setup_zone == SETUP_ZONE_COLORS, "Setup Tab -> COLORS")) rc = 1;
+    h.ui.setup_color_row = 2; /* panel tan (41,36,21) */
+    h.ui.setup_color_chan = 0;
+    h.ui.hex_high = true;
+    send_key(&h, SDLK_5, KMOD_NONE);
+    send_key(&h, SDLK_0, KMOD_NONE);
+    if (check(h.ui.cfg.custom_rgb[2][0] == 50, "Setup RGB decimal entry -> 50")) rc = 1;
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    if (check(h.ui.cfg.custom_rgb[2][0] == 51 && h.ui.cfg.custom_rgb[2][1] == 37 &&
+              h.ui.cfg.custom_rgb[2][2] == 22, "Setup + brightens RGB triplet")) rc = 1;
+    send_key(&h, SDLK_d, KMOD_NONE);
+    if (check(h.ui.cfg.custom_rgb[2][0] == 41 && h.ui.cfg.custom_rgb[2][1] == 36 &&
+              h.ui.cfg.custom_rgb[2][2] == 21, "Setup D restores default colors")) rc = 1;
+    send_key(&h, SDLK_PLUS, KMOD_NONE); /* modify again to verify INI save */
+
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.setup_zone == SETUP_ZONE_DIRS, "Setup Tab -> DIRS")) rc = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 15, "Setup ins_dir prompt")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, root);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 16, "Setup song_dir prompt")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, root);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.setup_zone == SETUP_ZONE_CHORDS, "Setup Tab -> CHORDS")) rc = 1;
+    h.ui.setup_chord_row = 5;
+    h.ui.setup_chord_col = 0;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 17, "Setup chord name prompt")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_text(&h, "Sus4");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    send_key(&h, SDLK_RIGHT, KMOD_NONE); /* note 0 */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.input_active && h.ui.input_kind == 18, "Setup chord note prompt")) rc = 1;
+    ui_end_frame_events(&h.ui);
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, "F");
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(strcmp(h.ui.cfg.chords[5].name, "Sus4") == 0 && h.ui.cfg.chords[5].notes[0] == 5,
+              "Setup chord edited")) rc = 1;
+
+    send_key(&h, SDLK_s, KMOD_NONE);
+    st3_config_t saved;
+    if (check(st3_config_load(&saved, cfg_path) == 0 && saved.custom_rgb[2][0] == 42 &&
+              strcmp(saved.ins_dir, root) == 0 && strcmp(saved.song_dir, root) == 0 &&
+              strcmp(saved.chords[5].name, "Sus4") == 0 && saved.chords[5].notes[0] == 5,
+              "Setup S persists RGB/dirs/chords")) rc = 1;
+
+    /* Context-sensitive F10 Quickhelp */
+    send_key(&h, SDLK_F1, KMOD_NONE);
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_HELP && h.ui.help_page == UI_HELP_F1 &&
+              h.ui.help_prev_page == UI_PAGE_ORDERS, "F1 -> F10 opens F1 help")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_ORDERS && !h.ui.menu_open, "Esc returns from F10 without menu")) rc = 1;
+
+    send_key(&h, SDLK_F2, KMOD_NONE);
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_F2_EFFECTS, "F2 -> F10 1/3")) rc = 1;
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_F2_KEYS1, "F2 -> F10 2/3")) rc = 1;
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_F2_KEYS2, "F2 -> F10 3/3")) rc = 1;
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_PATTERN, "F2 -> F10 4th press closes")) rc = 1;
+
+    send_key(&h, SDLK_F3, KMOD_NONE);
+    send_key(&h, SDLK_F10, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_F3_F4, "F3 -> F10 opens F3/F4 help")) rc = 1;
+    send_key(&h, SDLK_PAGEDOWN, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_GLOBAL, "F10 PgDn wraps to Global")) rc = 1;
+    send_key(&h, SDLK_LEFT, KMOD_NONE);
+    if (check(h.ui.help_page == UI_HELP_F3_F4, "F10 Left wraps back to F3/F4")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_INSTRUMENTS, "Esc returns to F3")) rc = 1;
+
+    /* Shift+F8 reloads sounds */
+    int loads_sf8 = g_mock.load_mem_calls;
+    send_key(&h, SDLK_F8, KMOD_SHIFT);
+    if (check(g_mock.load_mem_calls == loads_sf8 + 1 &&
+              strcmp(h.ui.notice, "Reloaded sounds") == 0, "Shift+F8 reloads sounds")) rc = 1;
+
+    /* Ctrl+P stops playback and opens approx length modal */
+    g_mock.state.playing = true;
+    int stops_before = g_mock.stop_calls;
+    send_key(&h, SDLK_p, KMOD_CTRL);
+    if (check(!g_mock.state.playing && g_mock.stop_calls == stops_before + 1 &&
+              h.ui.length_modal_open, "Ctrl+P stops playback and opens length modal")) rc = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(!h.ui.length_modal_open, "Enter closes length modal")) rc = 1;
+
+    /* 10-item Esc menu + submenus (File, Play, Misc) */
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* Play... */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.menu_open && h.ui.menu_sub == UI_MENU_SUB_PLAY, "Menu Play submenu")) rc = 1;
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* Play Song */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(!h.ui.menu_open && g_mock.state.playing, "Menu Play Song starts playback")) rc = 1;
+
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE);
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* Misc... */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE);
+    if (check(h.ui.menu_sub == UI_MENU_SUB_MISC, "Menu Right opens Misc submenu")) rc = 1;
+    send_key(&h, SDLK_LEFT, KMOD_NONE);
+    if (check(h.ui.menu_sub == UI_MENU_SUB_NONE, "Menu Left closes submenu")) rc = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE); /* reopen Misc */
+    send_key(&h, SDLK_DOWN, KMOD_NONE); /* Approximate Length */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(!g_mock.state.playing && h.ui.length_modal_open, "Misc -> Approx Length stops + opens modal")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+
+    /* Dirty confirmations: Ctrl+Q, Ctrl+N, Ctrl+R */
+    h.doc.dirty = true;
+    send_key(&h, SDLK_q, KMOD_CTRL);
+    if (check(h.running && h.ui.confirm_kind == UI_CONFIRM_QUIT_DIRTY && h.ui.confirm_sel == 1,
+              "Dirty Ctrl+Q opens confirm defaulting to No")) rc = 1;
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.running && h.ui.confirm_kind == UI_CONFIRM_NONE, "Dirty Ctrl+Q Enter on No cancels")) rc = 1;
+
+    send_key(&h, SDLK_n, KMOD_CTRL);
+    if (check(h.ui.confirm_kind == UI_CONFIRM_NEW_DIRTY && h.doc.dirty, "Dirty Ctrl+N opens confirm")) rc = 1;
+    send_key(&h, SDLK_y, KMOD_NONE);
+    if (check(!h.doc.dirty && h.ui.confirm_kind == UI_CONFIRM_NONE, "Dirty Ctrl+N Y clears song")) rc = 1;
+
+    h.doc.dirty = true;
+    send_key(&h, SDLK_r, KMOD_CTRL);
+    if (check(h.ui.confirm_kind == UI_CONFIRM_LOAD_DIRTY, "Dirty Ctrl+R opens confirm")) rc = 1;
+    send_key(&h, SDLK_n, KMOD_NONE);
+    if (check(!h.ui.file_dialog.open && h.ui.confirm_kind == UI_CONFIRM_NONE, "Dirty Ctrl+R N cancels")) rc = 1;
+    send_key(&h, SDLK_r, KMOD_CTRL);
+    send_key(&h, SDLK_y, KMOD_NONE);
+    if (check(h.ui.file_dialog.open && h.ui.file_dialog.mode == UI_BROWSE_LOAD_S3M,
+              "Dirty Ctrl+R Y opens load dialog")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+
+    /* Overwrite confirmations: Save As existing different file & Export WAV existing file */
+    send_key(&h, SDLK_w, KMOD_CTRL);
+    send_key(&h, SDLK_t, KMOD_NONE);
+    ui_end_frame_events(&h.ui);
+    for (int i = 0; i < 64; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, existing_s3m);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.confirm_kind == UI_CONFIRM_OVERWRITE_S3M, "Save As existing triggers overwrite confirm")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+
+    send_key(&h, SDLK_e, KMOD_CTRL);
+    send_key(&h, SDLK_t, KMOD_NONE);
+    ui_end_frame_events(&h.ui);
+    for (int i = 0; i < 200; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, existing_wav);
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.confirm_kind == UI_CONFIRM_OVERWRITE_WAV && g_mock.render_wav_calls == 0,
+              "Export WAV existing triggers overwrite confirm")) rc = 1;
+    send_key(&h, SDLK_y, KMOD_NONE);
+    if (check(g_mock.render_wav_calls == 1, "Overwrite WAV Y exports")) rc = 1;
+
+    /* F3 Alt+L cuts sample to loop end */
+    uint8_t pcm[16];
+    memset(pcm, 0x80, sizeof(pcm));
+    st3_doc_load_pcm_mem(&h.doc, 1, pcm, sizeof(pcm), 8363u, "CutMe");
+    st3_doc_set_instrument_params(&h.doc, 1, 64u, 8363u, 2u, 8u, 1u);
+    send_key(&h, SDLK_F3, KMOD_NONE);
+    h.ui.ins_row = 0;
+    send_key(&h, SDLK_l, KMOD_ALT);
+    st3_ins_info_t info;
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(info.length == 8u, "F3 Alt+L cuts sample to loop end")) rc = 1;
+
+    harness_free(&h);
+    test_unlink(existing_s3m);
+    test_unlink(existing_wav);
+    test_unlink(cfg_path);
+    test_rmdir(root);
+    return rc;
+}
+
 int main(void) {
     if (test_global_playback_and_nav() != 0) return 1;
     if (test_pattern_editing_and_guards() != 0) return 1;
@@ -1052,6 +1271,7 @@ int main(void) {
     if (test_orders_globals_and_prompt() != 0) return 1;
     if (test_instruments_and_library() != 0) return 1;
     if (test_menu_save_export_and_setup() != 0) return 1;
+    if (test_phase7d_setup_help_menu_and_confirms() != 0) return 1;
     printf("ok\n");
     return 0;
 }

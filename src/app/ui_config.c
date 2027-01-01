@@ -46,6 +46,92 @@ static int join_two(const char *a, const char *b, char *out, size_t cap) {
     return 0;
 }
 
+static void copy_cfg_str(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t len = strlen(src);
+    if (len >= cap) len = cap - 1u;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+void st3_config_default_palette_rgb(uint8_t out[ST3_CUSTOM_COLORS][3]) {
+    static const uint8_t DEF[ST3_CUSTOM_COLORS][3] = {
+        { 0,  0,  0}, /* 0: well bg / black */
+        {20, 17, 10}, /* 1: dark olive / bevel_lo */
+        {41, 36, 21}, /* 2: tan olive / panel bg */
+        {63, 55, 33}, /* 3: cream / bevel_hi / field_bg */
+        {57,  0,  0}, /* 4: bright red / err_fg */
+        { 0, 44,  0}, /* 5: green / well_hi */
+        {63, 63,  0}, /* 6: bright yellow */
+        {38, 37, 36}, /* 7: light grey / well_fg */
+        { 5,  9, 22}, /* 8: dark blue / blk_bg */
+        { 6, 12, 29}, /* 9: brighter blue / blk_beat */
+        {18, 16, 15}, /* 10: beat16_bg */
+        {12, 11, 10}, /* 11: beat4_bg */
+        {34,  0,  0}, /* 12: dark red */
+    };
+    if (!out) return;
+    memcpy(out, DEF, sizeof(DEF));
+}
+
+void st3_config_default_chords(st3_chord_t out[ST3_CHORD_COUNT]) {
+    static const st3_chord_t DEF[ST3_CHORD_COUNT] = {
+        {"Major",  {0,  4,  7, -1}},
+        {"Minor",  {0,  3,  7, -1}},
+        {"Major2", {0,  5,  9, -1}},
+        {"Minor2", {0,  4,  8, -1}},
+        {"Major3", {0,  4,  7, 12}},
+        {"",       {-1, -1, -1, -1}},
+        {"",       {-1, -1, -1, -1}},
+    };
+    if (!out) return;
+    memcpy(out, DEF, sizeof(DEF));
+}
+
+const char *st3_chord_note_name(int8_t semi) {
+    static const char *const NAMES[24] = {
+        "C",  "C#", "D",  "D#", "E",  "F",  "F#", "G",  "G#", "A",  "A#", "B",
+        "C2", "C#2","D2", "D#2","E2", "F2", "F#2","G2", "G#2","A2", "A#2","B2",
+    };
+    if (semi < 0 || semi >= 24) return "-";
+    return NAMES[semi];
+}
+
+int8_t st3_chord_parse_note(const char *s) {
+    if (!s) return -2;
+    while (*s && isspace((unsigned char)*s)) s++;
+    if (!*s || strcmp(s, "-") == 0) return -1;
+    char ch = (char)toupper((unsigned char)*s++);
+    int base = -1;
+    switch (ch) {
+    case 'C': base = 0; break;
+    case 'D': base = 2; break;
+    case 'E': base = 4; break;
+    case 'F': base = 5; break;
+    case 'G': base = 7; break;
+    case 'A': base = 9; break;
+    case 'B': base = 11; break;
+    default: return -2;
+    }
+    if (*s == '#') {
+        if (base == 4 || base == 11) return -2;
+        base++;
+        s++;
+    }
+    int oct = 0;
+    if (*s == '2') {
+        oct = 1;
+        s++;
+    } else if (*s == '1') {
+        oct = 0;
+        s++;
+    }
+    while (*s && isspace((unsigned char)*s)) s++;
+    if (*s != '\0') return -2;
+    return (int8_t)(base + oct * 12);
+}
+
 static void clamp_config(st3_config_t *cfg) {
     if (cfg->soundcard != -1 && cfg->soundcard != 0 && cfg->soundcard != 1) cfg->soundcard = 0;
     if (cfg->mix_rate < 8000) cfg->mix_rate = 8000;
@@ -56,6 +142,20 @@ static void clamp_config(st3_config_t *cfg) {
     if (cfg->window_scale < 1) cfg->window_scale = 1;
     if (cfg->window_scale > 3) cfg->window_scale = 3;
     cfg->audio_device[sizeof(cfg->audio_device) - 1u] = '\0';
+    cfg->song_dir[sizeof(cfg->song_dir) - 1u] = '\0';
+    cfg->ins_dir[sizeof(cfg->ins_dir) - 1u] = '\0';
+    for (int i = 0; i < ST3_CUSTOM_COLORS; i++) {
+        for (int c = 0; c < 3; c++) {
+            if (cfg->custom_rgb[i][c] > 63u) cfg->custom_rgb[i][c] = 63u;
+        }
+    }
+    for (int i = 0; i < ST3_CHORD_COUNT; i++) {
+        cfg->chords[i].name[sizeof(cfg->chords[i].name) - 1u] = '\0';
+        for (int j = 0; j < ST3_CHORD_NOTES; j++) {
+            if (cfg->chords[i].notes[j] < -1) cfg->chords[i].notes[j] = -1;
+            if (cfg->chords[i].notes[j] > 23) cfg->chords[i].notes[j] = 23;
+        }
+    }
 }
 
 void st3_config_defaults(st3_config_t *cfg) {
@@ -67,6 +167,8 @@ void st3_config_defaults(st3_config_t *cfg) {
     cfg->palette = ST3_PALETTE_ST3_CLASSIC;
     cfg->font_bold = false;
     cfg->window_scale = 1;
+    st3_config_default_palette_rgb(cfg->custom_rgb);
+    st3_config_default_chords(cfg->chords);
 }
 
 int st3_config_default_path(char *out, size_t cap) {
@@ -148,10 +250,63 @@ int st3_config_load(st3_config_t *cfg, const char *path) {
         } else if (ci_strcmp(k, "window_scale") == 0) {
             cfg->window_scale = atoi(v);
         } else if (ci_strcmp(k, "audio_device") == 0) {
-            size_t vl = strlen(v);
-            if (vl >= sizeof(cfg->audio_device)) vl = sizeof(cfg->audio_device) - 1u;
-            memcpy(cfg->audio_device, v, vl);
-            cfg->audio_device[vl] = '\0';
+            copy_cfg_str(cfg->audio_device, sizeof(cfg->audio_device), v);
+        } else if (ci_strcmp(k, "song_dir") == 0) {
+            copy_cfg_str(cfg->song_dir, sizeof(cfg->song_dir), v);
+        } else if (ci_strcmp(k, "ins_dir") == 0) {
+            copy_cfg_str(cfg->ins_dir, sizeof(cfg->ins_dir), v);
+        } else if (strlen(k) == 8u &&
+                   tolower((unsigned char)k[0]) == 'c' &&
+                   tolower((unsigned char)k[1]) == 'o' &&
+                   tolower((unsigned char)k[2]) == 'l' &&
+                   tolower((unsigned char)k[3]) == 'o' &&
+                   tolower((unsigned char)k[4]) == 'r' &&
+                   k[5] == '_' &&
+                   isdigit((unsigned char)k[6]) &&
+                   isdigit((unsigned char)k[7])) {
+            int idx = (k[6] - '0') * 10 + (k[7] - '0');
+            if (idx >= 0 && idx < ST3_CUSTOM_COLORS) {
+                int r = 0, g = 0, b = 0;
+                if (sscanf(v, "%d , %d , %d", &r, &g, &b) == 3) {
+                    if (r < 0) r = 0;
+                    if (r > 63) r = 63;
+                    if (g < 0) g = 0;
+                    if (g > 63) g = 63;
+                    if (b < 0) b = 0;
+                    if (b > 63) b = 63;
+                    cfg->custom_rgb[idx][0] = (uint8_t)r;
+                    cfg->custom_rgb[idx][1] = (uint8_t)g;
+                    cfg->custom_rgb[idx][2] = (uint8_t)b;
+                }
+            }
+        } else if (strlen(k) == 7u &&
+                   tolower((unsigned char)k[0]) == 'c' &&
+                   tolower((unsigned char)k[1]) == 'h' &&
+                   tolower((unsigned char)k[2]) == 'o' &&
+                   tolower((unsigned char)k[3]) == 'r' &&
+                   tolower((unsigned char)k[4]) == 'd' &&
+                   k[5] == '_' &&
+                   k[6] >= '0' && k[6] < '0' + ST3_CHORD_COUNT) {
+            int idx = k[6] - '0';
+            char *bar = strchr(v, '|');
+            if (bar) {
+                *bar = '\0';
+                copy_cfg_str(cfg->chords[idx].name, sizeof(cfg->chords[idx].name), trim_ws(v));
+                char *p = bar + 1;
+                for (int j = 0; j < ST3_CHORD_NOTES; j++) {
+                    char *comma = strchr(p, ',');
+                    if (comma) *comma = '\0';
+                    int8_t semi = st3_chord_parse_note(trim_ws(p));
+                    cfg->chords[idx].notes[j] = (semi >= -1 && semi <= 23) ? semi : -1;
+                    if (!comma) {
+                        for (int rem = j + 1; rem < ST3_CHORD_NOTES; rem++) {
+                            cfg->chords[idx].notes[rem] = -1;
+                        }
+                        break;
+                    }
+                    p = comma + 1;
+                }
+            }
         }
     }
     fclose(f);
@@ -222,15 +377,37 @@ int st3_config_save(const st3_config_t *cfg, const char *path) {
                 "palette=%s\n"
                 "font_bold=%d\n"
                 "window_scale=%d\n"
-                "audio_device=%s\n",
+                "audio_device=%s\n"
+                "song_dir=%s\n"
+                "ins_dir=%s\n",
                 soundcard_token(c.soundcard),
                 c.mix_rate,
                 c.mix_buffer_frames,
                 palette_token(c.palette),
                 c.font_bold ? 1 : 0,
                 c.window_scale,
-                c.audio_device) < 0) {
+                c.audio_device,
+                c.song_dir,
+                c.ins_dir) < 0) {
         rc = -1;
+    }
+    for (int i = 0; rc == 0 && i < ST3_CUSTOM_COLORS; i++) {
+        if (fprintf(f, "color_%02d=%u,%u,%u\n", i,
+                    (unsigned)c.custom_rgb[i][0],
+                    (unsigned)c.custom_rgb[i][1],
+                    (unsigned)c.custom_rgb[i][2]) < 0) {
+            rc = -1;
+        }
+    }
+    for (int i = 0; rc == 0 && i < ST3_CHORD_COUNT; i++) {
+        if (fprintf(f, "chord_%d=%s|%s,%s,%s,%s\n", i,
+                    c.chords[i].name,
+                    st3_chord_note_name(c.chords[i].notes[0]),
+                    st3_chord_note_name(c.chords[i].notes[1]),
+                    st3_chord_note_name(c.chords[i].notes[2]),
+                    st3_chord_note_name(c.chords[i].notes[3])) < 0) {
+            rc = -1;
+        }
     }
     if (fclose(f) != 0) rc = -1;
     return rc;
