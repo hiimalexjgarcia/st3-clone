@@ -144,21 +144,22 @@ void ui_render_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_
         unsigned rc2 = (has_info && rtype != 0u) ? ri.c2spd : 8363u;
         SDL_Color row_bg = row_sel ? PAL.cur_bg : PAL.well_bg;
         SDL_Color row_fg = (has_info && rtype != 0u) ? PAL.well_fg : PAL.panel_dim;
+        SDL_Color name_fg = (has_info && (rtype != 0u || ri.name[0] != '\0')) ? PAL.well_fg : PAL.panel_dim;
 
-        char name_buf[32], type_buf[8], vol_buf[8], c2_buf[16];
-        snprintf(name_buf, sizeof(name_buf), "%-28.28s", has_info ? ri.name : "");
+        char type_buf[8], vol_buf[8], c2_buf[16];
         snprintf(type_buf, sizeof(type_buf), "%-3s", f3_type_short(rtype));
         snprintf(vol_buf, sizeof(vol_buf), "%02u", rvol > 99u ? 99u : rvol);
         snprintf(c2_buf, sizeof(c2_buf), "%05u", rc2 > 99999u ? 99999u : rc2);
 
         bool s_name = row_sel && in_list && ui->f3_col == F3_COL_NAME;
+        bool name_inline = s_name && (ui_inline_field(doc, ui) == UI_INLINE_F3_NAME);
         bool s_type = row_sel && in_list && ui->f3_col == F3_COL_TYPE;
         bool s_vol  = row_sel && in_list && ui->f3_col == F3_COL_VOL;
         bool s_c2   = row_sel && in_list && ui->f3_col == F3_COL_C4SPD;
         bool s_tm   = row_sel && in_list && ui->f3_col == F3_COL_TM;
         bool s_t    = row_sel && in_list && ui->f3_col == F3_COL_T;
 
-        ui_draw_text_n(r, 4, y, 28, s_name ? PAL.field_fg : row_fg, s_name ? PAL.field_bg : row_bg, name_buf);
+        ui_draw_inline_text_field(r, 4, y, 28, 28, has_info ? ri.name : "", name_inline, name_fg, row_bg);
         ui_draw_char(r, 32, y, (unsigned char)UI_GLYPH_VLINE, PAL.panel_dim, row_bg);
         ui_draw_text_n(r, 33, y, 3, s_type ? PAL.field_fg : row_fg, s_type ? PAL.field_bg : row_bg, type_buf);
         ui_draw_char(r, 36, y, (unsigned char)UI_GLYPH_VLINE, PAL.panel_dim, row_bg);
@@ -191,8 +192,9 @@ void ui_render_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_
         ui_draw_text(r, 56, 22, PAL.panel_fg, PAL.panel, "Length:");
         ui_draw_well(r, 63, 18, 13, 5, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
 
-        snprintf(fb, sizeof(fb), "%-12.12s ", info.filename);
-        draw_ins_field(r, 63, 18, 13, in_sub && ui->ins_field == 0, fb);
+        bool fn_inline = in_sub && ui->ins_field == 0 && (ui_inline_field(doc, ui) == UI_INLINE_F3_FILENAME);
+        ui_draw_inline_text_field(r, 63, 18, 12, 12, info.filename, fn_inline, PAL.well_fg, PAL.well_bg);
+        ui_draw_char(r, 75, 18, ' ', PAL.well_fg, fn_inline ? PAL.cur_bg : PAL.well_bg);
         snprintf(fb, sizeof(fb), "%-13s", (info.flags & 1u) ? "on" : "off");
         draw_ins_field(r, 63, 19, 13, in_sub && ui->ins_field == 1, fb);
         snprintf(fb, sizeof(fb), "%06u       ", info.lbeg);
@@ -211,7 +213,7 @@ void ui_render_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_
 
         ui_draw_text(r, 52, 33, PAL.panel_fg, PAL.panel, "Keys:");
         ui_draw_text(r, 52, 34, PAL.bevel_hi, PAL.panel, "Tab subwin   Enter F4 lib");
-        ui_draw_text(r, 52, 35, PAL.bevel_hi, PAL.panel, "Sh+Ent name  Ins/Del slot");
+        ui_draw_text(r, 52, 35, PAL.bevel_hi, PAL.panel, "Type name    Ins/Del slot");
         ui_draw_text(r, 52, 36, PAL.bevel_hi, PAL.panel, "Ctrl+Del delete + remap");
         ui_draw_text(r, 52, 37, PAL.bevel_hi, PAL.panel, "Alt+O/W save hdr / raw");
         ui_draw_text(r, 52, 38, PAL.bevel_hi, PAL.panel, "Alt+M max    Alt+A flip");
@@ -232,8 +234,9 @@ void ui_render_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_
 
         ui_draw_text(r, 52, 18, PAL.panel_fg, PAL.panel, "Filename:");
         ui_draw_well(r, 62, 18, 14, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
-        snprintf(fb, sizeof(fb), "%-14.12s", info.filename);
-        draw_ins_field(r, 62, 18, 14, in_sub && ui->ins_field == 0, fb);
+        bool fn_inline = in_sub && ui->ins_field == 0 && (ui_inline_field(doc, ui) == UI_INLINE_F3_FILENAME);
+        ui_draw_inline_text_field(r, 62, 18, 12, 12, info.filename, fn_inline, PAL.well_fg, PAL.well_bg);
+        ui_draw_text_n(r, 74, 18, 2, PAL.well_fg, fn_inline ? PAL.cur_bg : PAL.well_bg, "  ");
 
         ui_draw_text(r, 52, 20, PAL.panel_fg, PAL.panel, "Synth:");
         ui_draw_well(r, 62, 20, 14, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
@@ -290,7 +293,7 @@ void ui_render_instruments_page(SDL_Renderer *r, const st3_doc_t *doc, const ui_
         ui_draw_text_n(r, 2, 48, 76, PAL.bevel_hi, PAL.panel, ui->notice);
     } else {
         ui_draw_text_n(r, 2, 48, 76, PAL.panel_dim, PAL.panel,
-                       "Tab subwin  Enter F4  Sh+Ent name  A AdLib  C4:+-*/  Alt+O/W/M/A/X/S/V");
+                       "Tab subwin  Type name/file  Enter F4  A AdLib  C4:+-*/  Alt+O/W/M/A/X/S/V");
     }
 }
 

@@ -1038,3 +1038,40 @@ void ui_adlib_param_adjust(uint8_t d[12], int field, int delta) {
         break;
     }
 }
+
+ui_inline_field_t ui_inline_field(const st3_doc_t *doc, const ui_t *ui) {
+    if (!ui) return UI_INLINE_NONE;
+    if (ui->confirm_kind != UI_CONFIRM_NONE || ui->length_modal_open ||
+        ui->input_active || ui->file_dialog.open || ui->menu_open) {
+        return UI_INLINE_NONE;
+    }
+    switch (ui->page) {
+    case UI_PAGE_INSTRUMENTS:
+        if (ui->f3_text_view || !doc || !doc->data) return UI_INLINE_NONE;
+        if (ui->f3_zone == F3_ZONE_LIST && ui->f3_col == F3_COL_NAME) {
+            return UI_INLINE_F3_NAME;
+        }
+        if (ui->f3_zone == F3_ZONE_SUBWIN && ui->ins_field == 0) {
+            int sel = ui->ins_row + 1;
+            if (sel >= 1 && sel <= (int)doc->ins_num && st3_doc_instrument_type(doc, sel) > 0) {
+                return UI_INLINE_F3_FILENAME;
+            }
+        }
+        return UI_INLINE_NONE;
+    case UI_PAGE_ORDERS:
+        if (ui->f1_zone == F1_ZONE_SONG && doc && doc->data) {
+            return UI_INLINE_F1_SONG;
+        }
+        return UI_INLINE_NONE;
+    case UI_PAGE_SETUP:
+        if (ui->setup_zone == SETUP_ZONE_DIRS) {
+            return (ui->setup_dir_row == 0) ? UI_INLINE_SETUP_INS_DIR : UI_INLINE_SETUP_SONG_DIR;
+        }
+        if (ui->setup_zone == SETUP_ZONE_CHORDS && ui->setup_chord_col == 0) {
+            return UI_INLINE_SETUP_CHORD_NAME;
+        }
+        return UI_INLINE_NONE;
+    default:
+        return UI_INLINE_NONE;
+    }
+}

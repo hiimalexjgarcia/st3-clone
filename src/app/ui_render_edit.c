@@ -165,11 +165,11 @@ void ui_render_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, const 
 
     /* Zone 3: Inline Song Name Box */
     bool song_sel = (ui->f1_zone == F1_ZONE_SONG);
+    bool song_inline = (ui_inline_field(doc, ui) == UI_INLINE_F1_SONG);
     ui_draw_text(r, 12, 34, song_sel ? PAL.bevel_hi : PAL.panel_fg, PAL.panel, "Song");
     ui_draw_well(r, 17, 34, 29, 1, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
-    snprintf(line, sizeof(line), "%-28.28s", doc ? doc->name : "");
-    ui_draw_text_n(r, 17, 34, 29, song_sel ? PAL.field_fg : PAL.well_hi,
-                   song_sel ? PAL.field_bg : PAL.well_bg, line);
+    ui_draw_inline_text_field(r, 17, 34, 28, 28, doc ? doc->name : "", song_inline, PAL.well_hi, PAL.well_bg);
+    ui_draw_char(r, 45, 34, ' ', PAL.well_hi, song_inline ? PAL.cur_bg : PAL.well_bg);
 
     /* Compact F1 key legend */
     ui_draw_text(r, 15, 38, PAL.panel_fg, PAL.panel, "F1 Keys:");
@@ -177,7 +177,7 @@ void ui_render_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, const 
     ui_draw_text(r, 15, 40, PAL.bevel_hi, PAL.panel, "Orders: 0-9 dec    Enter/G open pat   +/- (++/--)   Ins/Del");
     ui_draw_text(r, 15, 41, PAL.bevel_hi, PAL.panel, "Channels: +/- map  0-F pan            Del/. clear");
     ui_draw_text(r, 15, 42, PAL.bevel_hi, PAL.panel, "Globals: +/- val   0-F hex (rows 0-3) Enter/Space toggle");
-    ui_draw_text(r, 15, 43, PAL.bevel_hi, PAL.panel, "Song: Enter rename (or Ctrl+Shift+N from any screen)");
+    ui_draw_text(r, 15, 43, PAL.bevel_hi, PAL.panel, "Song: Type inline (or Ctrl+Shift+N from any screen)");
     ui_draw_text(r, 15, 44, PAL.bevel_hi, PAL.panel, "S/s spd  T/t tmp   (in Orders)        Ctrl+Z/Y undo/redo");
     ui_draw_text(r, 2, 48, PAL.panel_dim, PAL.panel, "Tab zone  Arrows move  Enter/G jump  +/- edit  S/s spd T/t tmp");
 }

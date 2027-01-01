@@ -157,16 +157,27 @@ void ui_render_setup_page(SDL_Renderer *r, const st3_engine_state_t *st, const u
     }
 
     /* Middle: Default directories */
+    ui_inline_field_t inl = ui_inline_field(NULL, ui);
     bool in_dirs = (ui->setup_zone == SETUP_ZONE_DIRS);
     ui_draw_text(r, 3, 35, in_dirs && ui->setup_dir_row == 0 ? PAL.bevel_hi : PAL.panel_fg,
                  PAL.panel, "Instrument dir");
     ui_draw_text(r, 3, 36, in_dirs && ui->setup_dir_row == 1 ? PAL.bevel_hi : PAL.panel_fg,
                  PAL.panel, "Song directory");
     ui_draw_well(r, 19, 35, 58, 2, PAL.well_bg, PAL.bevel_hi, PAL.bevel_lo);
-    draw_setup_row(r, 19, 35, 58, in_dirs && ui->setup_dir_row == 0,
-                   ui->cfg.ins_dir[0] ? ui->cfg.ins_dir : "(module dir)");
-    draw_setup_row(r, 19, 36, 58, in_dirs && ui->setup_dir_row == 1,
-                   ui->cfg.song_dir[0] ? ui->cfg.song_dir : "(current dir)");
+    if (inl == UI_INLINE_SETUP_INS_DIR) {
+        ui_draw_inline_text_field(r, 19, 35, 58, (int)(sizeof(ui->cfg.ins_dir) - 1u),
+                                  ui->cfg.ins_dir, true, PAL.well_fg, PAL.well_bg);
+    } else {
+        draw_setup_row(r, 19, 35, 58, in_dirs && ui->setup_dir_row == 0,
+                       ui->cfg.ins_dir[0] ? ui->cfg.ins_dir : "(module dir)");
+    }
+    if (inl == UI_INLINE_SETUP_SONG_DIR) {
+        ui_draw_inline_text_field(r, 19, 36, 58, (int)(sizeof(ui->cfg.song_dir) - 1u),
+                                  ui->cfg.song_dir, true, PAL.well_fg, PAL.well_bg);
+    } else {
+        draw_setup_row(r, 19, 36, 58, in_dirs && ui->setup_dir_row == 1,
+                       ui->cfg.song_dir[0] ? ui->cfg.song_dir : "(current dir)");
+    }
 
     /* Bottom: Editing Chords table + key legend */
     bool in_ch = (ui->setup_zone == SETUP_ZONE_CHORDS);
@@ -175,10 +186,15 @@ void ui_render_setup_page(SDL_Renderer *r, const st3_engine_state_t *st, const u
     for (int i = 0; i < ST3_CHORD_COUNT; i++) {
         int y = 39 + i;
         char nm[16];
-        snprintf(nm, sizeof(nm), "%-10.10s", ui->cfg.chords[i].name[0] ? ui->cfg.chords[i].name : "-");
         bool sname = (in_ch && ui->setup_chord_row == i && ui->setup_chord_col == 0);
-        ui_draw_text_n(r, 19, y, 10, sname ? PAL.field_fg : PAL.well_fg,
-                       sname ? PAL.field_bg : PAL.well_bg, nm);
+        if (inl == UI_INLINE_SETUP_CHORD_NAME && ui->setup_chord_row == i) {
+            ui_draw_inline_text_field(r, 19, y, 10, 10, ui->cfg.chords[i].name,
+                                      true, PAL.well_fg, PAL.well_bg);
+        } else {
+            snprintf(nm, sizeof(nm), "%-10.10s", ui->cfg.chords[i].name[0] ? ui->cfg.chords[i].name : "-");
+            ui_draw_text_n(r, 19, y, 10, sname ? PAL.field_fg : PAL.well_fg,
+                           sname ? PAL.field_bg : PAL.well_bg, nm);
+        }
         ui_draw_char(r, 29, y, (unsigned char)UI_GLYPH_VLINE, PAL.panel_dim, PAL.well_bg);
         for (int j = 0; j < ST3_CHORD_NOTES; j++) {
             char nb[8];
@@ -223,6 +239,7 @@ void ui_render_help_page(SDL_Renderer *r, const ui_t *ui) {
         ui_draw_text(r, 2, 25, PAL.panel_fg, PAL.panel, "ALT-S      Toggle stereo (in Global Vars or Menu)");
         ui_draw_text(r, 2, 26, PAL.panel_fg, PAL.panel, "ALT-A      Toggle Amiga limits (in Global Vars)");
         ui_draw_text(r, 2, 27, PAL.panel_fg, PAL.panel, "ALT-M      Toggle MOD edit mode (in Global Vars)");
+        ui_draw_text(r, 2, 28, PAL.panel_fg, PAL.panel, "SONG       Type inline + Bksp (Ctrl+Shift+N modal)");
         ui_draw_text(r, 2, 29, PAL.panel_fg, PAL.panel, "NOTE: Default channel panning (0..F beside channel name)");
         ui_draw_text(r, 2, 30, PAL.panel_fg, PAL.panel, "      saves to S3M defaultpan252 extension.");
         break;
@@ -340,7 +357,7 @@ void ui_render_help_page(SDL_Renderer *r, const ui_t *ui) {
         ui_draw_text(r, 2, 16, PAL.panel_fg, PAL.panel, "(see Infopage help (F5+F10) for global keys)");
         ui_draw_text(r, 2, 18, PAL.panel_fg, PAL.panel, "TAB        Toggle right subwindow (PCM / OPL2 FM)");
         ui_draw_text(r, 2, 19, PAL.panel_fg, PAL.panel, "ENTER      Open F4 library (or edit number field)");
-        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "SH-ENTER   Rename instrument slot");
+        ui_draw_text(r, 2, 20, PAL.panel_fg, PAL.panel, "TYPE/BKSP  Edit Name / Filename inline (Sh+Ent modal)");
         ui_draw_text(r, 2, 21, PAL.panel_fg, PAL.panel, "INS        Add empty instrument slot");
         ui_draw_text(r, 2, 22, PAL.panel_fg, PAL.panel, "DEL/ALT-D  Clear instrument (Ctrl+Del deletes slot)");
         ui_draw_text(r, 2, 23, PAL.panel_fg, PAL.panel, "A / CTRL-A Initialize AdLib melody instrument");

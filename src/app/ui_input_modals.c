@@ -7,30 +7,187 @@
 #include "app/ui_grid.h"
 #include "engine/st3_engine.h"
 
-void ui_input_handle_text(const SDL_Event *e, ui_t *ui) {
-    if (!ui->input_active || ui->input_skip_text) return;
-    int kind = ui->input_kind;
-    bool digits_only = (kind == UI_INPUT_BEAT_ROWS || kind == UI_INPUT_EXCHANGE_INS ||
-                        kind == UI_INPUT_SWAP_INS || kind == UI_INPUT_INS_NUM);
-    size_t max_len = (kind == UI_INPUT_BEAT_ROWS || kind == UI_INPUT_EXCHANGE_INS ||
-                      kind == UI_INPUT_SWAP_INS) ? 2u
-                   : (kind == UI_INPUT_INS_NUM) ? 6u
-                   : (kind == UI_INPUT_C4SPD_NOTE) ? 4u
-                   : (kind == UI_INPUT_SETUP_CHORD_NAME) ? 10u
-                   : (kind == UI_INPUT_SETUP_CHORD_NOTE) ? 3u
-                   : (kind == UI_INPUT_INS_FILENAME) ? 12u
-                   : (kind == UI_INPUT_SONG_NAME || kind == UI_INPUT_INS_NAME) ? 28u
-                   : (sizeof(ui->input_buf) - 1u);
-    size_t L = strlen(ui->input_buf);
-    for (const char *p = e->text.text; *p && L < max_len; p++) {
+static bool has_printable_ascii(const char *src) {
+    for (const char *p = src; p && *p; p++) {
         unsigned char ch = (unsigned char)*p;
-        if (digits_only) {
-            if (ch >= '0' && ch <= '9') ui->input_buf[L++] = (char)ch;
-        } else if (ch >= 0x20 && ch <= 0x7E) {
-            ui->input_buf[L++] = (char)ch;
+        if (ch >= 0x20 && ch <= 0x7E) return true;
+    }
+    return false;
+}
+
+static bool append_ascii(char *dst, size_t max_len, const char *src) {
+    size_t L = strlen(dst);
+    bool changed = false;
+    for (const char *p = src; p && *p && L < max_len; p++) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch >= 0x20 && ch <= 0x7E) {
+            dst[L++] = (char)ch;
+            changed = true;
         }
     }
-    ui->input_buf[L] = '\0';
+    dst[L] = '\0';
+    return changed;
+}
+
+void ui_input_handle_text(const SDL_Event *e, st3_doc_t *doc, ui_t *ui) {
+    if (!ui || ui->input_skip_text) return;
+    if (ui->input_active) {
+        int kind = ui->input_kind;
+        bool digits_only = (kind == UI_INPUT_BEAT_ROWS || kind == UI_INPUT_EXCHANGE_INS ||
+                            kind == UI_INPUT_SWAP_INS || kind == UI_INPUT_INS_NUM);
+        size_t max_len = (kind == UI_INPUT_BEAT_ROWS || kind == UI_INPUT_EXCHANGE_INS ||
+                          kind == UI_INPUT_SWAP_INS) ? 2u
+                       : (kind == UI_INPUT_INS_NUM) ? 6u
+                       : (kind == UI_INPUT_C4SPD_NOTE) ? 4u
+                       : (kind == UI_INPUT_SETUP_CHORD_NAME) ? 10u
+                       : (kind == UI_INPUT_SETUP_CHORD_NOTE) ? 3u
+                       : (kind == UI_INPUT_INS_FILENAME) ? 12u
+                       : (kind == UI_INPUT_SONG_NAME || kind == UI_INPUT_INS_NAME) ? 28u
+                       : (sizeof(ui->input_buf) - 1u);
+        size_t L = strlen(ui->input_buf);
+        for (const char *p = e->text.text; *p && L < max_len; p++) {
+            unsigned char ch = (unsigned char)*p;
+            if (digits_only) {
+                if (ch >= '0' && ch <= '9') ui->input_buf[L++] = (char)ch;
+            } else if (ch >= 0x20 && ch <= 0x7E) {
+                ui->input_buf[L++] = (char)ch;
+            }
+        }
+        ui->input_buf[L] = '\0';
+        return;
+    }
+
+    switch (ui_inline_field(doc, ui)) {
+    case UI_INLINE_F3_NAME: {
+        int sel = ui->ins_row + 1;
+        if (sel < 1 || sel > ST3DOC_MAX_INS || !has_printable_ascii(e->text.text)) return;
+        if (sel > (int)doc->ins_num) {
+            while ((int)doc->ins_num < sel) {
+                if (st3_doc_add_instrument(doc, "") < 0) break;
+            }
+            if (sel > (int)doc->ins_num) return;
+        }
+        char buf[29];
+        ui_input_copy_str(buf, sizeof(buf), st3_doc_instrument_name(doc, sel));
+        if (append_ascii(buf, 28u, e->text.text)) {
+            st3_doc_set_instrument_name(doc, sel, buf);
+            ui_input_sync_instrument(doc, sel);
+        }
+        break;
+    }
+    case UI_INLINE_F3_FILENAME: {
+        int sel = ui->ins_row + 1;
+        st3_ins_info_t info;
+        if (st3_doc_get_instrument(doc, sel, &info) != 0 || info.type == 0u) return;
+        char buf[13];
+        ui_input_copy_str(buf, sizeof(buf), info.filename);
+        if (append_ascii(buf, 12u, e->text.text)) {
+            st3_doc_set_instrument_filename(doc, sel, buf);
+            ui_input_sync_instrument(doc, sel);
+        }
+        break;
+    }
+    case UI_INLINE_F1_SONG:
+        if (append_ascii(doc->name, 28u, e->text.text)) {
+            st3_doc_set_header(doc);
+            ui_input_sync_globals(doc);
+        }
+        break;
+    case UI_INLINE_SETUP_INS_DIR:
+        if (append_ascii(ui->cfg.ins_dir, sizeof(ui->cfg.ins_dir) - 1u, e->text.text)) {
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Instrument dir updated (S to save)");
+        }
+        break;
+    case UI_INLINE_SETUP_SONG_DIR:
+        if (append_ascii(ui->cfg.song_dir, sizeof(ui->cfg.song_dir) - 1u, e->text.text)) {
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Song dir updated (S to save)");
+        }
+        break;
+    case UI_INLINE_SETUP_CHORD_NAME: {
+        int row = ui->setup_chord_row;
+        if (row < 0) row = 0;
+        if (row >= ST3_CHORD_COUNT) row = ST3_CHORD_COUNT - 1;
+        if (append_ascii(ui->cfg.chords[row].name, 10u, e->text.text)) {
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Chord %d name updated (S to save)", row + 1);
+        }
+        break;
+    }
+    case UI_INLINE_NONE:
+    default:
+        break;
+    }
+}
+
+void ui_input_inline_backspace(st3_doc_t *doc, ui_t *ui) {
+    if (!ui) return;
+    switch (ui_inline_field(doc, ui)) {
+    case UI_INLINE_F3_NAME: {
+        int sel = ui->ins_row + 1;
+        if (sel < 1 || sel > (int)doc->ins_num) return;
+        char buf[29];
+        ui_input_copy_str(buf, sizeof(buf), st3_doc_instrument_name(doc, sel));
+        size_t L = strlen(buf);
+        if (L > 0) {
+            buf[L - 1] = '\0';
+            st3_doc_set_instrument_name(doc, sel, buf);
+            ui_input_sync_instrument(doc, sel);
+        }
+        break;
+    }
+    case UI_INLINE_F3_FILENAME: {
+        int sel = ui->ins_row + 1;
+        st3_ins_info_t info;
+        if (st3_doc_get_instrument(doc, sel, &info) != 0 || info.type == 0u) return;
+        char buf[13];
+        ui_input_copy_str(buf, sizeof(buf), info.filename);
+        size_t L = strlen(buf);
+        if (L > 0) {
+            buf[L - 1] = '\0';
+            st3_doc_set_instrument_filename(doc, sel, buf);
+            ui_input_sync_instrument(doc, sel);
+        }
+        break;
+    }
+    case UI_INLINE_F1_SONG: {
+        size_t L = strlen(doc->name);
+        if (L > 0) {
+            doc->name[L - 1] = '\0';
+            st3_doc_set_header(doc);
+            ui_input_sync_globals(doc);
+        }
+        break;
+    }
+    case UI_INLINE_SETUP_INS_DIR: {
+        size_t L = strlen(ui->cfg.ins_dir);
+        if (L > 0) {
+            ui->cfg.ins_dir[L - 1] = '\0';
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Instrument dir updated (S to save)");
+        }
+        break;
+    }
+    case UI_INLINE_SETUP_SONG_DIR: {
+        size_t L = strlen(ui->cfg.song_dir);
+        if (L > 0) {
+            ui->cfg.song_dir[L - 1] = '\0';
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Song dir updated (S to save)");
+        }
+        break;
+    }
+    case UI_INLINE_SETUP_CHORD_NAME: {
+        int row = ui->setup_chord_row;
+        if (row < 0) row = 0;
+        if (row >= ST3_CHORD_COUNT) row = ST3_CHORD_COUNT - 1;
+        size_t L = strlen(ui->cfg.chords[row].name);
+        if (L > 0) {
+            ui->cfg.chords[row].name[L - 1] = '\0';
+            snprintf(ui->setup_status, sizeof(ui->setup_status), "Chord %d name updated (S to save)", row + 1);
+        }
+        break;
+    }
+    case UI_INLINE_NONE:
+    default:
+        break;
+    }
 }
 
 void ui_input_handle_confirm_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,

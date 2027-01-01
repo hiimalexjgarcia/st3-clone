@@ -853,6 +853,73 @@ static int test_phase9_info_state(void) {
     return rc;
 }
 
+static int test_inline_field_detection(void) {
+    st3_doc_t doc;
+    if (check(st3_doc_new_empty(&doc) == 0, "inline new_empty")) return 1;
+    ui_t ui;
+    ui_init(&ui);
+    int rc = 0;
+
+    /* F1 Song inline */
+    ui.page = UI_PAGE_ORDERS;
+    ui.f1_zone = F1_ZONE_ORDERS;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "F1 Orders not inline")) rc = 1;
+    ui.f1_zone = F1_ZONE_SONG;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_F1_SONG, "F1 Song is inline")) rc = 1;
+    ui.menu_open = true;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "menu_open suppresses inline")) rc = 1;
+    ui.menu_open = false;
+    ui.input_active = true;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "input_active suppresses inline")) rc = 1;
+    ui.input_active = false;
+    ui.confirm_kind = UI_CONFIRM_QUIT_DIRTY;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "confirm suppresses inline")) rc = 1;
+    ui.confirm_kind = UI_CONFIRM_NONE;
+    ui.length_modal_open = true;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "length_modal suppresses inline")) rc = 1;
+    ui.length_modal_open = false;
+    ui.file_dialog.open = true;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "file_dialog suppresses inline")) rc = 1;
+    ui.file_dialog.open = false;
+
+    /* F3 Name & Filename (empty vs loaded) */
+    ui.page = UI_PAGE_INSTRUMENTS;
+    ui.f3_zone = F3_ZONE_LIST;
+    ui.f3_col = F3_COL_NAME;
+    ui.ins_row = 0;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_F3_NAME, "F3 Name is inline")) rc = 1;
+    ui.f3_text_view = true;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "f3_text_view suppresses inline")) rc = 1;
+    ui.f3_text_view = false;
+    ui.f3_col = F3_COL_TYPE;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "F3 Type not inline")) rc = 1;
+    ui.f3_zone = F3_ZONE_SUBWIN;
+    ui.ins_field = 0;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "F3 empty slot Filename not inline")) rc = 1;
+    st3_doc_add_instrument(&doc, "Empty");
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "F3 type 0 Filename not inline")) rc = 1;
+    st3_doc_init_adlib(&doc, 1, "Mel");
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_F3_FILENAME, "F3 loaded Filename is inline")) rc = 1;
+    ui.ins_field = 1;
+    if (check(ui_inline_field(&doc, &ui) == UI_INLINE_NONE, "F3 subwin field 1 not inline")) rc = 1;
+
+    /* Shift+F9 Setup dirs & chord name */
+    ui.page = UI_PAGE_SETUP;
+    ui.setup_zone = SETUP_ZONE_DIRS;
+    ui.setup_dir_row = 0;
+    if (check(ui_inline_field(NULL, &ui) == UI_INLINE_SETUP_INS_DIR, "Setup ins_dir inline")) rc = 1;
+    ui.setup_dir_row = 1;
+    if (check(ui_inline_field(NULL, &ui) == UI_INLINE_SETUP_SONG_DIR, "Setup song_dir inline")) rc = 1;
+    ui.setup_zone = SETUP_ZONE_CHORDS;
+    ui.setup_chord_col = 0;
+    if (check(ui_inline_field(NULL, &ui) == UI_INLINE_SETUP_CHORD_NAME, "Setup chord name inline")) rc = 1;
+    ui.setup_chord_col = 1;
+    if (check(ui_inline_field(NULL, &ui) == UI_INLINE_NONE, "Setup chord note col not inline")) rc = 1;
+
+    st3_doc_free(&doc);
+    return rc;
+}
+
 int main(void) {
     if (test_cell_text() != 0) return 1;
     if (test_note_key() != 0) return 1;
@@ -864,6 +931,7 @@ int main(void) {
     if (test_f3_helpers() != 0) return 1;
     if (test_phase8_pattern_and_area_ops() != 0) return 1;
     if (test_phase9_info_state() != 0) return 1;
+    if (test_inline_field_detection() != 0) return 1;
     printf("ok\n");
     return 0;
 }

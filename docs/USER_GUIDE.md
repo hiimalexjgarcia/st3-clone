@@ -148,7 +148,7 @@ Press `Tab` / `Shift+Tab` to cycle zones: **Orders**, **Channels**, **Globals**,
 - **Orders**: `0–9` decimal pattern number, `+`/`-` (`++`/`--`), `Ins`/`Del` insert/delete order, `Enter`/`G` jump to pattern in `F2`, `S`/`s` speed, `T`/`t` tempo.
 - **Channels** (32 channels): `Left`/`Right` switch map vs default pan, `+`/`-`/`Enter`/`Space` cycle mapping (`L1..L8`, `R1..R8`, `A1..A9`, `--`), `0–F` hex default pan (`defaultpan252`), `Del`/`.` clear.
 - **Globals**: `+`/`-`/`Enter`/`Space` adjust/toggle `Tempo`, `Speed`, `GlobalVol`, `MasterVol`, `Vol0 Optimizations`, `Force Amiga Limits`, `Fast volumeslides`, `MOD edit mode`, `UltraClick-removal` (`16`/`24`/`32`), `Enable Stereo`; hex `0–F` direct entry on rows `0–3`.
-- **Song**: `Enter` rename song.
+- **Song**: type inline with `Backspace` (or `Ctrl+Shift+N` modal from any screen).
 
 All non-structural `F1` edits patch the live engine immediately (changing `UltraClick` reloads).
 
@@ -207,7 +207,7 @@ When `MOD edit mode` is enabled on `F1`, incompatible pattern cells are highligh
 32-row instrument list (`Name`, `Type`, `Vol`, `C4Spd`, `TM`, `T`) with an interactive right subwindow (`Tab` toggles list vs subwindow).
 - **PCM samples**: green waveform preview with loop ticks, filename, `Loop` toggle, `Loop start`, `Loop end`, and `Cut sample at loop end` (`Space`/`Enter` or `Alt+L`).
 - **OPL2/AdLib FM instruments**: 12-row Mod/Car bitfield editor with live `D00..D0B` display (public ST3.21 leaves drums `3–7` muted).
-- **Keys**: `Enter` open `F4` Library (returns to `F3` on load) or edit numeric field; `Shift+Enter` rename; `Ins` add slot; `Del`/`Alt+D` clear slot; `Ctrl+Del` delete slot & remap patterns; `a` (on `Type`) / `Ctrl+A` init AdLib melody; `Ctrl+L` open `F4` directly; `C4Spd` `+`/`-` (`2×`/`/2`, `Shift` `±50`), `*` reset `8363`, `/` tune from note; `T`/`Shift+T` audition/loop `C-4`, `.`/`Space` stop audition; `TM`/`T` piano audition (rotating ch `0..7` / ch `0`).
+- **Keys**: type inline + `Backspace` in `Name` (auto-allocates empty slots) or subwindow `Filename:`; `Enter` open `F4` Library (returns to `F3` on load) or edit numeric field; `Shift+Enter` modal rename; `Ins` add slot; `Del`/`Alt+D` clear slot; `Ctrl+Del` delete slot & remap patterns; `a` (on `Type`) / `Ctrl+A` init AdLib melody; `Ctrl+L` open `F4` directly; `C4Spd` `+`/`-` (`2×`/`/2`, `Shift` `±50`), `*` reset `8363`, `/` tune from note; `T`/`Shift+T` audition/loop `C-4`, `.`/`Space` stop audition; `TM`/`T` piano audition (rotating ch `0..7` / ch `0`).
 - **Tools & I/O**: `Alt+O` save `.smp`/`.s3i` with header, `Alt+W` save raw PCM, `Alt+M` maximize volume, `Alt+A` flip Amiga/PC signedness, `Alt+L` cut to loop end, `Alt+X` exchange slots (list only), `Alt+S` swap slots (remaps patterns), `Alt+V` sample text/ASCII dump (`Esc`/`Alt+V` close, `Alt+A` flip).
 
 ### `F4` — Instrument Library
@@ -238,8 +238,8 @@ Shows song memory breakdown (`Patterns`, `Samples`, `Instruments`, `Song`, `S3M 
 Use `Tab` / `Shift+Tab` to switch between:
 - **Settings**: `Soundcard` (`GUS`/`SBPRO`/`Auto`), `Mix Rate`, `Buffer`, `Palette`, `Font` (thin/bold), `Win Scale` (`1x–3x`), audio device (`0` default, `1–8` device list).
 - **Screen colors**: 13-color VGA RGB (`0..63`) palette editor (`0–9` decimal entry, `+`/`-` brightness, `[/]`/`Enter` channel adjust, `D` default palette).
-- **Directories**: default `Instrument dir` and `Song directory` (`Enter` edit, `Del`/`Bksp` clear).
-- **Editing Chords**: 7 customizable chord slots (`Enter` edit name/note, `+`/`-`/`Space` cycle note, `Del`/`.` clear).
+- **Directories**: default `Instrument dir` and `Song directory` (type inline + `Backspace`, `Del` clear, `Enter` applies `Instrument dir` to `F4`).
+- **Editing Chords**: 7 customizable chord slots (type chord name inline + `Backspace`, `Del` clear; note cols: `Enter` edit note, `+`/`-`/`Space` cycle note, `Del`/`.` clear).
 
 Press `S` to save config INI, `R` to restore all defaults.
 

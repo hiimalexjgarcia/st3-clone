@@ -110,6 +110,16 @@ typedef enum {
 } ui_input_kind_t;
 
 typedef enum {
+    UI_INLINE_NONE = 0,
+    UI_INLINE_F3_NAME,
+    UI_INLINE_F3_FILENAME,
+    UI_INLINE_F1_SONG,
+    UI_INLINE_SETUP_INS_DIR,
+    UI_INLINE_SETUP_SONG_DIR,
+    UI_INLINE_SETUP_CHORD_NAME
+} ui_inline_field_t;
+
+typedef enum {
     UI_INS_NUM_VOL = 0,
     UI_INS_NUM_C2SPD = 1,
     UI_INS_NUM_LBEG = 2,
@@ -201,6 +211,7 @@ typedef struct {
     /* input prompt */
     bool input_active;
     bool input_skip_text;
+    bool text_input_on;
     char input_buf[256];
     char input_prompt[64];
     int input_kind; /* ui_input_kind_t */
@@ -266,5 +277,6 @@ uint8_t ui_cell_mod_warn(const st3_cell_t *c);
 uint8_t ui_parse_note_text(const char *s);
 int ui_adlib_param_get(const uint8_t d[12], int field);
 void ui_adlib_param_adjust(uint8_t d[12], int field, int delta);
+ui_inline_field_t ui_inline_field(const st3_doc_t *doc, const ui_t *ui);
 
 #endif

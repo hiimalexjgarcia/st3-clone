@@ -136,9 +136,6 @@ static void handle_orders_default_key(SDL_Keycode k, bool ctrl, bool alt, bool s
                                       int nib, st3_doc_t *doc, ui_t *ui) {
     if (!doc->data || ctrl || alt) return;
     if (ui->f1_zone == F1_ZONE_SONG) {
-        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-            ui_input_prompt_open(ui, UI_INPUT_SONG_NAME, 0, "Song name", doc->name);
-        }
         return;
     }
     if (ui->f1_zone == F1_ZONE_CHANNELS) {
@@ -273,8 +270,15 @@ static void handle_orders_default_key(SDL_Keycode k, bool ctrl, bool alt, bool s
 
 void ui_input_handle_orders_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
                                 int nib, st3_doc_t *doc, ui_t *ui) {
+    bool in_song = (ui_inline_field(doc, ui) == UI_INLINE_F1_SONG);
     switch (k) {
+    case SDLK_BACKSPACE:
+        if (!ctrl && !alt && in_song) ui_input_inline_backspace(doc, ui);
+        break;
     case SDLK_SPACE:
+        if (!ctrl && !alt && in_song) {
+            break;
+        }
         if (!ctrl && !alt &&
             ((ui->f1_zone == F1_ZONE_CHANNELS && !ui->f1_ch_pan) ||
              (ui->f1_zone == F1_ZONE_GLOBALS && ui->f1_var_row >= 4 && ui->f1_var_row <= 9))) {
@@ -381,10 +385,10 @@ void ui_input_handle_orders_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
         ui->hex_high = true;
         break;
     case SDLK_PLUS: case SDLK_KP_PLUS: case SDLK_EQUALS:
-        adjust_f1_value(doc, ui, 1);
+        if (!in_song) adjust_f1_value(doc, ui, 1);
         break;
     case SDLK_MINUS: case SDLK_KP_MINUS:
-        adjust_f1_value(doc, ui, -1);
+        if (!in_song) adjust_f1_value(doc, ui, -1);
         break;
     case SDLK_INSERT:
         if (ui->f1_zone == F1_ZONE_ORDERS && doc->data && doc->ord_num < ST3DOC_MAX_ORDERS) {
@@ -591,10 +595,11 @@ static void handle_instruments_default_key(SDL_Keycode k, bool ctrl, bool alt, b
     if (!doc->data) return;
     int sel = ui->ins_row + 1;
     if (alt && !ctrl) {
-        handle_instrument_alt_key(k, doc, ui);
+        if (handle_instrument_alt_key(k, doc, ui)) ui->input_skip_text = true;
         return;
     }
     if (ctrl && !alt && k == SDLK_a) {
+        ui->input_skip_text = true;
         if (st3_doc_init_adlib(doc, sel, NULL) == 0) {
             ui->ins_row = sel - 1;
             ui->cur_ins = sel;
@@ -604,6 +609,7 @@ static void handle_instruments_default_key(SDL_Keycode k, bool ctrl, bool alt, b
         return;
     }
     if (ctrl && !alt && k == SDLK_l) {
+        ui->input_skip_text = true;
         if (ui->cur_ins < 1) ui->cur_ins = 1;
         ui->f4_return_to_f3 = false;
         ui_input_ensure_lib_browser(ui, doc);
@@ -613,6 +619,28 @@ static void handle_instruments_default_key(SDL_Keycode k, bool ctrl, bool alt, b
     if (ctrl || alt) return;
 
     if (ui->f3_zone == F3_ZONE_LIST) {
+        if (ui->f3_col == F3_COL_NAME) {
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                if (shift) {
+                    if (sel > (int)doc->ins_num && sel <= ST3DOC_MAX_INS) {
+                        while ((int)doc->ins_num < sel) {
+                            if (st3_doc_add_instrument(doc, "") < 0) break;
+                        }
+                    }
+                    if (sel >= 1 && sel <= (int)doc->ins_num) {
+                        char prompt[64];
+                        snprintf(prompt, sizeof(prompt), "Ins %02d name", sel);
+                        ui_input_prompt_open(ui, UI_INPUT_INS_NAME, sel, prompt, st3_doc_instrument_name(doc, sel));
+                    }
+                } else {
+                    ui->cur_ins = sel;
+                    ui->f4_return_to_f3 = true;
+                    ui_input_ensure_lib_browser(ui, doc);
+                    ui->page = UI_PAGE_LIBRARY;
+                }
+            }
+            return;
+        }
         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
             if (shift) {
                 if (sel >= 1 && sel <= doc->ins_num) {
@@ -620,7 +648,7 @@ static void handle_instruments_default_key(SDL_Keycode k, bool ctrl, bool alt, b
                     snprintf(prompt, sizeof(prompt), "Ins %02d name", sel);
                     ui_input_prompt_open(ui, UI_INPUT_INS_NAME, sel, prompt, st3_doc_instrument_name(doc, sel));
                 }
-            } else if (ui->f3_col == F3_COL_NAME || ui->f3_col == F3_COL_TYPE) {
+            } else if (ui->f3_col == F3_COL_TYPE) {
                 ui->cur_ins = sel;
                 ui->f4_return_to_f3 = true;
                 ui_input_ensure_lib_browser(ui, doc);
@@ -687,22 +715,14 @@ static void handle_instruments_default_key(SDL_Keycode k, bool ctrl, bool alt, b
             }
         }
     } else { /* F3_ZONE_SUBWIN */
+        if (ui->ins_field == 0) {
+            return;
+        }
         st3_ins_info_t info;
         memset(&info, 0, sizeof(info));
         bool has = (sel >= 1 && sel <= doc->ins_num && st3_doc_get_instrument(doc, sel, &info) == 0);
         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-            if (ui->ins_field == 0) {
-                if (!has && sel > doc->ins_num && sel <= ST3DOC_MAX_INS) {
-                    while ((int)doc->ins_num < sel) {
-                        if (st3_doc_add_instrument(doc, "") < 0) break;
-                    }
-                    has = (st3_doc_get_instrument(doc, sel, &info) == 0);
-                }
-                if (has) {
-                    ui_input_prompt_open(ui, UI_INPUT_INS_FILENAME, sel,
-                                         "Instrument DOS filename (12 chars):", info.filename);
-                }
-            } else if (has && info.type == 1u) {
+            if (has && info.type == 1u) {
                 if (ui->ins_field == 1) {
                     adjust_instrument_param(doc, ui, 1, false);
                 } else if (ui->ins_field == 2 || ui->ins_field == 3) {
@@ -765,8 +785,15 @@ void ui_input_handle_instruments_text_view_key(SDL_Keycode k, bool ctrl, bool al
 void ui_input_handle_instruments_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
                                      int nib, st3_doc_t *doc, ui_t *ui) {
     (void)nib;
+    ui_inline_field_t inl = ui_inline_field(doc, ui);
     switch (k) {
+    case SDLK_BACKSPACE:
+        if (!ctrl && !alt && inl != UI_INLINE_NONE) ui_input_inline_backspace(doc, ui);
+        break;
     case SDLK_SPACE:
+        if (!ctrl && !alt && inl != UI_INLINE_NONE) {
+            break;
+        }
         if (!ctrl && !alt && ui->f3_zone == F3_ZONE_SUBWIN) {
             int sel = ui->ins_row + 1;
             st3_ins_info_t info;
@@ -925,10 +952,10 @@ void ui_input_handle_instruments_key(SDL_Keycode k, bool ctrl, bool alt, bool sh
         ui->hex_high = true;
         break;
     case SDLK_PLUS: case SDLK_KP_PLUS: case SDLK_EQUALS:
-        adjust_instrument_param(doc, ui, 1, shift);
+        if (inl == UI_INLINE_NONE) adjust_instrument_param(doc, ui, 1, shift);
         break;
     case SDLK_MINUS: case SDLK_KP_MINUS:
-        adjust_instrument_param(doc, ui, -1, shift);
+        if (inl == UI_INLINE_NONE) adjust_instrument_param(doc, ui, -1, shift);
         break;
     case SDLK_INSERT:
         if (doc->data) {

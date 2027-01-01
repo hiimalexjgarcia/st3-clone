@@ -38,6 +38,8 @@ const ui_palette_t *ui_render_palette(void);
 
 SDL_Color ui_render_vga6_color(const uint8_t rgb[3]);
 unsigned char ui_render_cell_char(char ch);
+void ui_draw_inline_text_field(SDL_Renderer *r, int x, int y, int width, int max_chars,
+                               const char *text, bool active, SDL_Color fg_idle, SDL_Color bg_idle);
 
 void ui_render_orders_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, const ui_t *ui);
 void ui_render_pattern_page(SDL_Renderer *r, const st3_engine_state_t *st, const st3_doc_t *doc, ui_t *ui);

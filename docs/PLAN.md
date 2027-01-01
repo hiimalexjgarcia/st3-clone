@@ -200,5 +200,6 @@ Current scaffold uses an **80×50 VGA CP437 8×8 grid** (`src/app/ui_grid.{h,c}`
 
 All 10 roadmap phases (foundation Phases 0–5 and ST3.21 parity Phases 6–10) are complete:
 - UI parity verified across all 9 major screens (`F1`, `F2`, `F3`, `F4`, `F5`, `F9`, `Shift+F9`, `F10`, `Esc`) against `reference/scrmt321/ST3.EXE -x` captures.
+- Post-Phase-10 parity update: added ST3.21 direct inline text editing with dark highlight + single-cell block cursor across `F3` (`Name` / `Filename:`), `F1` (`Song`), and `Shift+F9` (`Instrument dir`, `Song directory`, `Editing Chords` names), auto-allocating comment-only `F3` slots without engine reloads and managing `SDL_StartTextInput()` / `SDL_StopTextInput()` centrally.
 - Audio parity verified via `scripts/parity_audio_dosbox.py` (`5/5 PASS`, `EnvCorr` `0.947`–`0.998`) and 21+ S3M effect unit tests in `tests/test_engine.c`.
 - Future maintenance items: optional upstream `st3play` cleanup (e.g., `load.c` 40-byte `mopen()` leak and `gus_gf1.c:243` UBSan), or additional module format importers if ever desired.

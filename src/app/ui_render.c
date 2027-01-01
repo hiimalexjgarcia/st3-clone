@@ -155,6 +155,37 @@ unsigned char ui_render_cell_char(char ch) {
     return (ch == '.') ? (unsigned char)UI_GLYPH_MDOT : (unsigned char)ch;
 }
 
+void ui_draw_inline_text_field(SDL_Renderer *r, int x, int y, int width, int max_chars,
+                               const char *text, bool active, SDL_Color fg_idle, SDL_Color bg_idle) {
+    if (!r || width <= 0) return;
+    const char *s = text ? text : "";
+    size_t len = strlen(s);
+    if (max_chars > 0 && len > (size_t)max_chars) len = (size_t)max_chars;
+
+    size_t start = 0;
+    int caret = -1;
+    if (active) {
+        if (max_chars > width && len >= (size_t)width) {
+            start = len - (size_t)(width - 1);
+            caret = width - 1;
+        } else {
+            caret = (len < (size_t)width) ? (int)len : (width - 1);
+        }
+    } else if (max_chars > width && len > (size_t)width) {
+        start = len - (size_t)width;
+    }
+
+    for (int i = 0; i < width; i++) {
+        unsigned char ch = (start + (size_t)i < len) ? (unsigned char)s[start + (size_t)i] : ' ';
+        if (active) {
+            if (i == caret) ui_draw_char(r, x + i, y, ch, PAL.field_fg, PAL.field_bg);
+            else ui_draw_char(r, x + i, y, ch, PAL.well_fg, PAL.cur_bg);
+        } else {
+            ui_draw_char(r, x + i, y, ch, fg_idle, bg_idle);
+        }
+    }
+}
+
 static void build_custom_classic_palette(const st3_config_t *cfg) {
     SDL_Color c0  = ui_render_vga6_color(cfg->custom_rgb[0]);
     SDL_Color c1  = ui_render_vga6_color(cfg->custom_rgb[1]);

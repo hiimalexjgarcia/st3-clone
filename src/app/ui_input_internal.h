@@ -13,6 +13,8 @@ bool ui_input_file_exists(const char *path);
 
 void ui_input_prompt_open(ui_t *ui, int kind, int ins, const char *prompt, const char *initial);
 void ui_input_prompt_close(ui_t *ui);
+void ui_input_sync_text_mode(const st3_doc_t *doc, ui_t *ui);
+void ui_input_inline_backspace(st3_doc_t *doc, ui_t *ui);
 void ui_input_open_confirm(ui_t *ui, int kind, const char *msg, const char *path);
 void ui_input_open_file_dialog(ui_t *ui, int mode, const char *start_dir);
 const char *ui_input_load_dialog_start_dir(const ui_t *ui, const st3_doc_t *doc);
@@ -49,7 +51,7 @@ void ui_input_request_save_as(st3_doc_t *doc, ui_t *ui, const char *path,
 void ui_input_request_export_wav(st3_doc_t *doc, ui_t *ui, const char *path);
 
 /* Modals, dialogs, and Esc menu (src/app/ui_input_modals.c) */
-void ui_input_handle_text(const SDL_Event *e, ui_t *ui);
+void ui_input_handle_text(const SDL_Event *e, st3_doc_t *doc, ui_t *ui);
 void ui_input_handle_confirm_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
                                  char *module_path_buf, size_t module_path_cap,
                                  const char **module_path, bool *running);

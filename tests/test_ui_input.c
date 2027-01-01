@@ -647,21 +647,41 @@ static int test_orders_globals_and_prompt(void) {
     if (check((h.doc.master_vol & 0x80u) != 0, "F1 Space toggles stereo")) rc = 1;
 
     /* Tab -> Zone 3 (Inline Song Name Box) */
-    send_key(&h, SDLK_TAB, KMOD_NONE);
-    if (check(h.ui.f1_zone == F1_ZONE_SONG, "Tab -> F1 Song zone")) rc = 1;
-    send_key_no_end(&h, SDLK_RETURN, KMOD_NONE);
+    send_key_no_end(&h, SDLK_TAB, KMOD_NONE);
     send_text(&h, "X"); /* ignored while input_skip_text == true */
     ui_end_frame_events(&h.ui);
-    if (check(h.ui.input_active && g_mock.start_text_calls == 1 && strcmp(h.doc.name, "Untitled") == 0,
-              "F1 Song Enter opened prompt with input_skip_text")) rc = 1;
-    /* Replace prefilled name via Backspace, type new name, Enter */
+    if (check(h.ui.f1_zone == F1_ZONE_SONG && !h.ui.input_active &&
+              h.ui.text_input_on && g_mock.start_text_calls == 1 &&
+              strcmp(h.doc.name, "Untitled") == 0,
+              "Tab -> F1 Song zone activates inline text input with input_skip_text")) rc = 1;
+    /* Replace prefilled name inline via Backspace + direct text + Space (no pause/modal) */
+    int pauses_before = g_mock.pause_calls;
     for (int i = 0; i < 16; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
-    send_text(&h, "MySongZ");
+    send_text(&h, "My");
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    send_text(&h, " SongZ");
     send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    if (check(!h.ui.input_active && g_mock.pause_calls == pauses_before &&
+              strcmp(h.doc.name, "My Song") == 0 && strcmp(g_mock.last_glob_name, "My Song") == 0,
+              "F1 Song inline typing updates live without modal/pause")) rc = 1;
+
+    /* Tab out of Song zone stops text input */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f1_zone == F1_ZONE_ORDERS && !h.ui.text_input_on && g_mock.stop_text_calls == 1,
+              "Leaving F1 Song zone stops text input")) rc = 1;
+
+    /* Global Ctrl+Shift+N modal still works */
+    send_key_no_end(&h, SDLK_n, KMOD_CTRL | KMOD_SHIFT);
+    send_text(&h, "Q");
+    ui_end_frame_events(&h.ui);
+    if (check(h.ui.input_active && g_mock.start_text_calls == 2 && strcmp(h.doc.name, "My Song") == 0,
+              "Ctrl+Shift+N opens song name modal with input_skip_text")) rc = 1;
+    for (int i = 0; i < 16; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, "ModalSong");
     send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(!h.ui.input_active && g_mock.stop_text_calls == 1 &&
-              strcmp(h.doc.name, "MySong") == 0 && strcmp(g_mock.last_glob_name, "MySong") == 0,
-              "song name prompt applied + patched")) rc = 1;
+    if (check(!h.ui.input_active && !h.ui.text_input_on && g_mock.stop_text_calls == 2 &&
+              strcmp(h.doc.name, "ModalSong") == 0 && strcmp(g_mock.last_glob_name, "ModalSong") == 0,
+              "song name modal applied + patched + stops text input")) rc = 1;
 
     /* Shift+Tab back to Orders, G opens pattern editor at order's pattern */
     h.ui.f1_zone = F1_ZONE_ORDERS;
@@ -1107,29 +1127,49 @@ static int test_phase7d_setup_help_menu_and_confirms(void) {
     send_key(&h, SDLK_PLUS, KMOD_NONE); /* modify again to verify INI save */
 
     send_key(&h, SDLK_TAB, KMOD_NONE);
-    if (check(h.ui.setup_zone == SETUP_ZONE_DIRS, "Setup Tab -> DIRS")) rc = 1;
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(h.ui.input_active && h.ui.input_kind == 15, "Setup ins_dir prompt")) rc = 1;
-    ui_end_frame_events(&h.ui);
+    if (check(h.ui.setup_zone == SETUP_ZONE_DIRS && h.ui.text_input_on && g_mock.start_text_calls == 1,
+              "Setup Tab -> DIRS starts inline text input")) rc = 1;
+    int step_before = h.ui.edit_step;
+    send_key(&h, SDLK_s, KMOD_NONE);
+    send_text(&h, "srd+- ");
+    send_key(&h, SDLK_r, KMOD_NONE);
+    send_key(&h, SDLK_d, KMOD_NONE);
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    if (check(!h.ui.input_active && strcmp(h.ui.cfg.ins_dir, "srd+- ") == 0 &&
+              h.ui.edit_step == step_before && h.ui.cfg.custom_rgb[2][0] == 42,
+              "Setup ins_dir inline ignores s/r/d/+/- shortcuts")) rc = 1;
+    FILE *probe_cfg = fopen(cfg_path, "rb");
+    if (check(probe_cfg == NULL, "Setup ins_dir 's' did not save config")) rc = 1;
+    if (probe_cfg) fclose(probe_cfg);
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    if (check(strcmp(h.ui.cfg.ins_dir, "srd+-") == 0, "Setup ins_dir Backspace pops last char")) rc = 1;
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    if (check(h.ui.cfg.ins_dir[0] == '\0', "Setup ins_dir Del clears field")) rc = 1;
     send_text(&h, root);
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
     send_key(&h, SDLK_DOWN, KMOD_NONE);
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(h.ui.input_active && h.ui.input_kind == 16, "Setup song_dir prompt")) rc = 1;
-    ui_end_frame_events(&h.ui);
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
     send_text(&h, root);
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(strcmp(h.ui.cfg.ins_dir, root) == 0 && strcmp(h.ui.cfg.song_dir, root) == 0,
+              "Setup dirs inline updated")) rc = 1;
 
     send_key(&h, SDLK_TAB, KMOD_NONE);
-    if (check(h.ui.setup_zone == SETUP_ZONE_CHORDS, "Setup Tab -> CHORDS")) rc = 1;
+    if (check(h.ui.setup_zone == SETUP_ZONE_CHORDS && h.ui.text_input_on, "Setup Tab -> CHORDS col 0 inline")) rc = 1;
     h.ui.setup_chord_row = 5;
     h.ui.setup_chord_col = 0;
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
-    if (check(h.ui.input_active && h.ui.input_kind == 17, "Setup chord name prompt")) rc = 1;
-    ui_end_frame_events(&h.ui);
-    send_text(&h, "Sus4");
-    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    send_key(&h, SDLK_DELETE, KMOD_NONE);
+    send_text(&h, "Sus4+");
+    send_key(&h, SDLK_s, KMOD_NONE);
+    send_key(&h, SDLK_r, KMOD_NONE);
+    send_key(&h, SDLK_d, KMOD_NONE);
+    send_key(&h, SDLK_PLUS, KMOD_NONE);
+    send_key(&h, SDLK_MINUS, KMOD_NONE);
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    if (check(!h.ui.input_active && strcmp(h.ui.cfg.chords[5].name, "Sus4") == 0 &&
+              h.ui.edit_step == step_before,
+              "Setup chord name inline editing + shortcut guard")) rc = 1;
     send_key(&h, SDLK_RIGHT, KMOD_NONE); /* note 0 */
+    if (check(!h.ui.text_input_on && g_mock.stop_text_calls == 1, "Setup chord note col stops text input")) rc = 1;
     send_key(&h, SDLK_RETURN, KMOD_NONE);
     if (check(h.ui.input_active && h.ui.input_kind == 18, "Setup chord note prompt")) rc = 1;
     ui_end_frame_events(&h.ui);
@@ -1539,12 +1579,137 @@ static int test_phase9_infopage_bindings(void) {
     return rc;
 }
 
+static int test_inline_text_editing(void) {
+    harness_t h;
+    harness_init(&h);
+    int rc = 0;
+
+    /* F3 Name inline on empty slot 4 auto-allocates slots 1..4 without reloading engine */
+    send_key_no_end(&h, SDLK_F3, KMOD_NONE);
+    send_text(&h, "X"); /* ignored by input_skip_text */
+    ui_end_frame_events(&h.ui);
+    if (check(h.ui.text_input_on && g_mock.start_text_calls == 1 && h.doc.ins_num == 0,
+              "F3 starts inline text input and skips same-frame char")) rc = 1;
+
+    h.ui.ins_row = 3; /* slot 4 */
+    h.ui.cur_ins = 4;
+    int loads_before = g_mock.load_mem_calls;
+    int aud_before = g_mock.audition_calls;
+    int stop_aud_before = g_mock.stop_audition_calls;
+    int pause_before = g_mock.pause_calls;
+
+    send_text(&h, "Kick +t.");
+    send_key(&h, SDLK_t, KMOD_NONE);
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    send_text(&h, "Z");
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    if (check(h.doc.ins_num == 4 && st3_doc_instrument_type(&h.doc, 4) == 0 &&
+              strcmp(st3_doc_instrument_name(&h.doc, 4), "Kick +t.") == 0 &&
+              g_mock.load_mem_calls == loads_before &&
+              g_mock.audition_calls == aud_before &&
+              g_mock.stop_audition_calls == stop_aud_before &&
+              g_mock.pause_calls == pause_before,
+              "F3 Name auto-allocates and edits inline without reload/audition/pause")) rc = 1;
+
+    /* 28-char cap */
+    send_text(&h, "123456789012345678901234567890");
+    if (check(strlen(st3_doc_instrument_name(&h.doc, 4)) == 28u, "F3 Name capped at 28 chars")) rc = 1;
+
+    /* Right leaves Name -> stops text input; Left returns -> restarts */
+    send_key(&h, SDLK_RIGHT, KMOD_NONE);
+    if (check(h.ui.f3_col == F3_COL_TYPE && !h.ui.text_input_on && g_mock.stop_text_calls == 1,
+              "F3 Right stops text input")) rc = 1;
+    send_key(&h, SDLK_LEFT, KMOD_NONE);
+    if (check(h.ui.f3_col == F3_COL_NAME && h.ui.text_input_on && g_mock.start_text_calls == 2,
+              "F3 Left restarts text input")) rc = 1;
+
+    /* Alt+M shortcut sets input_skip_text so same-frame 'm' does not leak */
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    const char *before_altm = "Kick +t.1234567890123456789";
+    if (check(strcmp(st3_doc_instrument_name(&h.doc, 4), before_altm) == 0,
+              "F3 Name Backspace popped 28th char")) rc = 1;
+    send_key_no_end(&h, SDLK_m, KMOD_ALT);
+    send_text(&h, "m");
+    ui_end_frame_events(&h.ui);
+    if (check(strcmp(st3_doc_instrument_name(&h.doc, 4), before_altm) == 0,
+              "F3 Alt+M skips same-frame text input")) rc = 1;
+
+    /* Shift+Enter on empty slot 6 auto-allocates and opens modal fallback */
+    h.ui.ins_row = 5;
+    h.ui.cur_ins = 6;
+    send_key(&h, SDLK_RETURN, KMOD_SHIFT);
+    if (check(h.ui.input_active && h.ui.input_kind == UI_INPUT_INS_NAME && h.doc.ins_num == 6,
+              "F3 Shift+Enter auto-allocates and opens modal fallback")) rc = 1;
+    send_key(&h, SDLK_ESCAPE, KMOD_NONE);
+    if (check(!h.ui.input_active && h.ui.text_input_on,
+              "Closing modal over inline F3 Name keeps text input on")) rc = 1;
+
+    /* Empty slot subwindow field 0 does not enable inline filename typing */
+    send_key(&h, SDLK_TAB, KMOD_NONE);
+    if (check(h.ui.f3_zone == F3_ZONE_SUBWIN && !h.ui.text_input_on,
+              "F3 empty slot subwin disables text input")) rc = 1;
+    send_text(&h, "nope");
+    st3_ins_info_t info;
+    st3_doc_get_instrument(&h.doc, 6, &info);
+    if (check(info.filename[0] == '\0', "F3 empty slot ignores inline filename text")) rc = 1;
+
+    /* AdLib & PCM slot subwindow Filename inline editing + 12-char cap */
+    st3_doc_init_adlib(&h.doc, 1, "Mel");
+    uint8_t pcm[8] = {128, 128, 128, 128, 128, 128, 128, 128};
+    st3_doc_load_pcm_mem(&h.doc, 2, pcm, sizeof(pcm), 8363u, "Pcm");
+    h.ui.ins_row = 0;
+    h.ui.cur_ins = 1;
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* list */
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* subwin field 0 on AdLib slot 1 */
+    if (check(h.ui.text_input_on, "F3 AdLib subwin field 0 starts text input")) rc = 1;
+    int adl_patches = g_mock.patch_adlib_calls;
+    loads_before = g_mock.load_mem_calls;
+    send_text(&h, "fm t.");
+    send_key(&h, SDLK_t, KMOD_NONE);
+    send_key(&h, SDLK_PERIOD, KMOD_NONE);
+    send_key(&h, SDLK_SPACE, KMOD_NONE);
+    send_text(&h, " ");
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(strcmp(info.filename, "fm t.") == 0 &&
+              g_mock.patch_adlib_calls > adl_patches &&
+              g_mock.load_mem_calls == loads_before &&
+              g_mock.audition_calls == aud_before &&
+              g_mock.stop_audition_calls == stop_aud_before &&
+              g_mock.pause_calls == pause_before,
+              "F3 AdLib Filename inline updates live without reload/audition")) rc = 1;
+    send_text(&h, "123456789012345");
+    st3_doc_get_instrument(&h.doc, 1, &info);
+    if (check(strlen(info.filename) == 12u, "F3 Filename capped at 12 chars")) rc = 1;
+
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* list */
+    h.ui.ins_row = 1;
+    h.ui.cur_ins = 2;
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* subwin field 0 on PCM slot 2 (prefilled "Pcm") */
+    for (int i = 0; i < 4; i++) send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    send_text(&h, "kick.smp");
+    send_key(&h, SDLK_BACKSPACE, KMOD_NONE);
+    st3_doc_get_instrument(&h.doc, 2, &info);
+    if (check(strcmp(info.filename, "kick.sm") == 0, "F3 PCM Filename inline + Backspace")) rc = 1;
+
+    /* Enter on F3 Name still opens F4 Library and stops text input */
+    send_key(&h, SDLK_TAB, KMOD_NONE); /* back to list Name */
+    send_key(&h, SDLK_RETURN, KMOD_NONE);
+    if (check(h.ui.page == UI_PAGE_LIBRARY && h.ui.f4_return_to_f3 && !h.ui.text_input_on,
+              "F3 Name Enter opens F4 and stops text input")) rc = 1;
+
+    harness_free(&h);
+    return rc;
+}
+
 int main(void) {
     if (test_global_playback_and_nav() != 0) return 1;
     if (test_pattern_editing_and_guards() != 0) return 1;
     if (test_pattern_phase7b() != 0) return 1;
     if (test_orders_globals_and_prompt() != 0) return 1;
     if (test_instruments_and_library() != 0) return 1;
+    if (test_inline_text_editing() != 0) return 1;
     if (test_menu_save_export_and_setup() != 0) return 1;
     if (test_phase7d_setup_help_menu_and_confirms() != 0) return 1;
     if (test_phase8_pattern_bindings() != 0) return 1;

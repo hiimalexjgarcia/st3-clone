@@ -95,14 +95,31 @@ void ui_input_prompt_open(ui_t *ui, int kind, int ins, const char *prompt, const
     ui->input_ins = ins;
     ui_input_copy_str(ui->input_prompt, sizeof(ui->input_prompt), prompt);
     ui_input_copy_str(ui->input_buf, sizeof(ui->input_buf), initial);
-    SDL_StartTextInput();
+    if (!ui->text_input_on) {
+        ui->text_input_on = true;
+        SDL_StartTextInput();
+    }
 }
 
 void ui_input_prompt_close(ui_t *ui) {
     ui->input_active = false;
-    ui->input_skip_text = false;
+    ui->input_skip_text = true;
     ui->input_buf[0] = '\0';
-    SDL_StopTextInput();
+}
+
+void ui_input_sync_text_mode(const st3_doc_t *doc, ui_t *ui) {
+    bool want = (ui->confirm_kind == UI_CONFIRM_NONE && !ui->length_modal_open) &&
+                (ui->input_active || (!ui->file_dialog.open && !ui->menu_open &&
+                                      ui_inline_field(doc, ui) != UI_INLINE_NONE));
+    if (want && !ui->text_input_on) {
+        ui->text_input_on = true;
+        ui->input_skip_text = true;
+        SDL_StartTextInput();
+    } else if (!want && ui->text_input_on) {
+        ui->text_input_on = false;
+        ui->input_skip_text = false;
+        SDL_StopTextInput();
+    }
 }
 
 void ui_input_open_confirm(ui_t *ui, int kind, const char *msg, const char *path) {
@@ -242,6 +259,7 @@ void ui_input_sync_instrument(st3_doc_t *doc, int ins1) {
         ui_input_reload_engine(doc);
         return;
     }
+    if (info.type == 0u) return;
     int rc = -1;
     if (info.type == 1) {
         rc = st3_engine_patch_instrument_pcm(ins1, info.vol, info.c2spd, info.lbeg, info.lend, info.flags, info.name);
@@ -536,18 +554,9 @@ static bool handle_global_fkey(SDL_Keycode k, bool ctrl, bool alt, bool shift, s
     }
 }
 
-void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
-                     char *module_path_buf, size_t module_path_cap,
-                     const char **module_path, bool *running) {
-    if (e->type == SDL_QUIT) {
-        *running = false;
-        return;
-    }
-    if (e->type == SDL_TEXTINPUT) {
-        ui_input_handle_text(e, ui);
-        return;
-    }
-    if (e->type != SDL_KEYDOWN) return;
+static void handle_keydown_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
+                                 char *module_path_buf, size_t module_path_cap,
+                                 const char **module_path, bool *running) {
     ui->notice[0] = '\0';
 
     SDL_Keymod mod = e->key.keysym.mod;
@@ -583,6 +592,7 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
         return;
     }
     if (ctrl && !alt && handle_global_ctrl_key(k, shift, doc, ui, module_path_buf, module_path_cap, module_path)) {
+        ui->input_skip_text = true;
         return;
     }
     if (ui->page == UI_PAGE_INSTRUMENTS && ui->f3_text_view) {
@@ -605,6 +615,7 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
         return;
     }
     if (handle_global_fkey(k, ctrl, alt, shift, doc, ui)) {
+        ui->input_skip_text = true;
         return;
     }
 
@@ -619,6 +630,22 @@ void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
     case UI_PAGE_HELP:        ui_input_handle_help_key(k, ctrl, alt, shift, doc, ui); break;
     default: break;
     }
+}
+
+void ui_handle_event(const SDL_Event *e, st3_doc_t *doc, ui_t *ui,
+                     char *module_path_buf, size_t module_path_cap,
+                     const char **module_path, bool *running) {
+    if (e->type == SDL_QUIT) {
+        *running = false;
+        return;
+    }
+    if (e->type == SDL_TEXTINPUT) {
+        ui_input_handle_text(e, doc, ui);
+        return;
+    }
+    if (e->type != SDL_KEYDOWN) return;
+    handle_keydown_event(e, doc, ui, module_path_buf, module_path_cap, module_path, running);
+    ui_input_sync_text_mode(doc, ui);
 }
 
 void ui_end_frame_events(ui_t *ui) {

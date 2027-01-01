@@ -160,6 +160,18 @@ void ui_input_handle_info_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
 
 static void handle_setup_default_key(SDL_Keycode k, bool ctrl, bool alt, st3_doc_t *doc, ui_t *ui) {
     if (alt || ctrl) return;
+    if (ui->setup_zone == SETUP_ZONE_DIRS) {
+        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+            if (ui->setup_dir_row == 0 && ui->cfg.ins_dir[0] && ui->lib_browser.dir[0]) {
+                ui_browser_chdir(&ui->lib_browser, ui->cfg.ins_dir);
+                snprintf(ui->setup_status, sizeof(ui->setup_status), "Instrument dir updated (S to save)");
+            }
+        }
+        return;
+    }
+    if (ui->setup_zone == SETUP_ZONE_CHORDS && ui->setup_chord_col == 0) {
+        return;
+    }
     if (k == SDLK_s) {
         if (!ui->cfg_path[0]) st3_config_default_path(ui->cfg_path, sizeof(ui->cfg_path));
         if (st3_config_save(&ui->cfg, ui->cfg_path) == 0) {
@@ -246,38 +258,12 @@ static void handle_setup_default_key(SDL_Keycode k, bool ctrl, bool alt, st3_doc
         }
         return;
     }
-    if (ui->setup_zone == SETUP_ZONE_DIRS) {
-        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-            if (ui->setup_dir_row == 0) {
-                ui_input_prompt_open(ui, UI_INPUT_SETUP_INS_DIR, 0,
-                                     "Default Instrument directory:", ui->cfg.ins_dir);
-            } else {
-                ui_input_prompt_open(ui, UI_INPUT_SETUP_SONG_DIR, 0,
-                                     "Default Song directory:", ui->cfg.song_dir);
-            }
-            return;
-        }
-        if (k == SDLK_BACKSPACE) {
-            if (ui->setup_dir_row == 0) ui->cfg.ins_dir[0] = '\0';
-            else ui->cfg.song_dir[0] = '\0';
-            snprintf(ui->setup_status, sizeof(ui->setup_status), "Directory cleared (S to save)");
-            return;
-        }
-        return;
-    }
     if (ui->setup_zone == SETUP_ZONE_CHORDS) {
         int row = ui->setup_chord_row;
         int col = ui->setup_chord_col;
         if (row < 0) row = 0;
         if (row >= ST3_CHORD_COUNT) row = ST3_CHORD_COUNT - 1;
-        if (col == 0) {
-            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
-                ui_input_prompt_open(ui, UI_INPUT_SETUP_CHORD_NAME, row,
-                                     "Chord name (max 10 chars):", ui->cfg.chords[row].name);
-            } else if (k == SDLK_BACKSPACE) {
-                ui->cfg.chords[row].name[0] = '\0';
-            }
-        } else if (col >= 1 && col <= ST3_CHORD_NOTES) {
+        if (col >= 1 && col <= ST3_CHORD_NOTES) {
             if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
                 ui_input_prompt_open(ui, UI_INPUT_SETUP_CHORD_NOTE, row,
                                      "Chord note (C..B, C2..B2, or -):",
@@ -292,8 +278,15 @@ static void handle_setup_default_key(SDL_Keycode k, bool ctrl, bool alt, st3_doc
 
 void ui_input_handle_setup_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
                                st3_doc_t *doc, ui_t *ui) {
+    ui_inline_field_t inl = ui_inline_field(doc, ui);
     switch (k) {
+    case SDLK_BACKSPACE:
+        if (!ctrl && !alt && inl != UI_INLINE_NONE) ui_input_inline_backspace(doc, ui);
+        break;
     case SDLK_SPACE:
+        if (!ctrl && !alt && inl != UI_INLINE_NONE) {
+            break;
+        }
         if (!ctrl && !alt && ui->setup_zone == SETUP_ZONE_CHORDS &&
             ui->setup_chord_col >= 1 && ui->setup_chord_col <= ST3_CHORD_NOTES) {
             int row = ui->setup_chord_row;
@@ -376,6 +369,7 @@ void ui_input_handle_setup_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
         ui->hex_high = true;
         break;
     case SDLK_PLUS: case SDLK_KP_PLUS: case SDLK_EQUALS:
+        if (inl != UI_INLINE_NONE) break;
         if (ui->setup_zone == SETUP_ZONE_COLORS) {
             adjust_setup_color_brightness(ui, 1);
         } else if (ui->setup_zone == SETUP_ZONE_CHORDS &&
@@ -389,6 +383,7 @@ void ui_input_handle_setup_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
         }
         break;
     case SDLK_MINUS: case SDLK_KP_MINUS:
+        if (inl != UI_INLINE_NONE) break;
         if (ui->setup_zone == SETUP_ZONE_COLORS) {
             adjust_setup_color_brightness(ui, -1);
         } else if (ui->setup_zone == SETUP_ZONE_CHORDS &&
