@@ -139,24 +139,52 @@ int ui_apply_undo(st3_doc_t *doc, ui_t *ui, bool redo) {
     return (int)u->kind;
 }
 
+int ui_active_order_count(const st3_doc_t *doc) {
+    if (!doc) return 0;
+    int n = 0;
+    for (int i = 0; i < doc->ord_num; i++) {
+        if (doc->orders[i] == 255u) break;
+        n++;
+    }
+    return n;
+}
+
+const char *ui_path_basename(const char *path) {
+    if (!path || !path[0]) return "";
+    const char *base = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    return base;
+}
+
+void ui_note_text(uint8_t note, char out[4]) {
+    static const char *NOTES[12] = {"C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"};
+    if (note == ST3DOC_NOTE_NONE) {
+        out[0] = '.'; out[1] = '.'; out[2] = '.'; out[3] = '\0';
+        return;
+    }
+    if (note == ST3DOC_NOTE_CUT) {
+        out[0] = '^'; out[1] = '^'; out[2] = '.'; out[3] = '\0';
+        return;
+    }
+    int sem = (int)(note & 0x0Fu);
+    int oct = (int)(note >> 4);
+    if (sem >= 0 && sem < 12 && oct <= 9) {
+        out[0] = NOTES[sem][0];
+        out[1] = NOTES[sem][1];
+        out[2] = (char)('0' + oct);
+    } else {
+        out[0] = '?'; out[1] = '?'; out[2] = '?';
+    }
+    out[3] = '\0';
+}
+
 void ui_cell_text(const st3_cell_t *c, char out[14]) {
     /* "C-4 01 20 A08" => 13 chars + NUL */
-    static const char *notes[] = {"C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"};
-    if (!c || c->note == ST3DOC_NOTE_NONE) {
-        out[0] = '.'; out[1] = '.'; out[2] = '.';
-    } else if (c->note == ST3DOC_NOTE_CUT) {
-        out[0] = '^'; out[1] = '^'; out[2] = '.';
-    } else {
-        int sem = (c->note & 0xF);
-        int oct = (c->note >> 4);
-        if (sem >= 0 && sem <= 11 && oct <= 9) {
-            out[0] = notes[sem][0];
-            out[1] = notes[sem][1];
-            out[2] = (char)('0' + oct);
-        } else {
-            out[0] = '?'; out[1] = '?'; out[2] = '?';
-        }
-    }
+    char nb[4];
+    ui_note_text(c ? c->note : ST3DOC_NOTE_NONE, nb);
+    out[0] = nb[0]; out[1] = nb[1]; out[2] = nb[2];
     out[3] = ' ';
     if (c && c->ins) snprintf(out + 4, 3, "%02X", c->ins);
     else { out[4] = '.'; out[5] = '.'; }

@@ -99,7 +99,15 @@ add_executable(st3-clone
     src/app/ui_browser.c
     src/app/ui_config.c
     src/app/ui_render.c
+    src/app/ui_render_edit.c
+    src/app/ui_render_ins.c
+    src/app/ui_render_info.c
+    src/app/ui_render_sys.c
     src/app/ui_input.c
+    src/app/ui_input_modals.c
+    src/app/ui_input_pattern.c
+    src/app/ui_input_orders_ins.c
+    src/app/ui_input_views.c
     src/engine/st3_engine.c
     src/engine/st3_audio_sdl.c
 )
@@ -151,6 +159,10 @@ target_compile_options(test_ui PRIVATE ${ST3_WARN_FLAGS})
 add_executable(test_ui_input
     tests/test_ui_input.c
     src/app/ui_input.c
+    src/app/ui_input_modals.c
+    src/app/ui_input_pattern.c
+    src/app/ui_input_orders_ins.c
+    src/app/ui_input_views.c
     src/app/ui_state.c
     src/app/ui_browser.c
     src/app/ui_config.c

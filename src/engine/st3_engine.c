@@ -916,6 +916,177 @@ void st3_engine_get_state(st3_engine_state_t *out) {
     st3_engine_unlock();
 }
 
+static uint8_t resolve_channel_pan(int ch, uint8_t hw, const zchn_t *z) {
+    if (z->apanpos & 0xF0u) {
+        return z->apanpos & 0x0Fu;
+    }
+    if (song.header.defaultpan252 == 252u && (song.defaultpan[ch] & 0x20u)) {
+        return song.defaultpan[ch] & 0x0Fu;
+    }
+    if (!song.stereomode) {
+        return 7u;
+    }
+    if (hw < 8u) return 3u;
+    if (hw < 16u) return 12u;
+    return 7u;
+}
+
+static uint8_t sample_pcm_channel_scope(st3_engine_ch_info_t *ci, const zchn_t *z, bool is_active_audio) {
+    bool pcm_on = is_active_audio && !ci->muted && z->m_base != NULL &&
+                  z->m_speed > 0u && z->m_pos != 0xFFFFFFFFu &&
+                  z->m_pos < z->m_end && ci->m_vol > 0u;
+    if (!pcm_on) return 0u;
+
+    ci->active = true;
+    uint32_t hard_len = z->m_end;
+    uint32_t loop_start = z->m_loop;
+    bool has_loop = ((uint16_t)loop_start != 65535u) && (loop_start < z->m_end);
+    if (ci->ins >= 1u && ci->ins <= song.header.insnum) {
+        const ds_smp *si = &song.ins[ci->ins - 1u];
+        if (si->type == 1u && si->baseptr == z->m_base && si->length > 0u) {
+            if (hard_len > si->length) hard_len = si->length;
+            if (has_loop && si->lend > loop_start && si->lend <= hard_len) {
+                /* keep loop_start */
+            } else if (has_loop && loop_start >= hard_len) {
+                has_loop = false;
+            }
+        }
+    }
+    uint32_t step_fp = (z->m_speed > 0u) ? (z->m_speed >> 1) : 32768u;
+    if (step_fp < 4096u) step_fp = 4096u;
+    if (step_fp > 262144u) step_fp = 262144u;
+    uint32_t cur_p = z->m_pos;
+    uint32_t cur_f = z->m_poslow & 0xFFFFu;
+    int peak = 0;
+    for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+        if (cur_p >= hard_len) {
+            if (has_loop && hard_len > loop_start) {
+                uint32_t span = hard_len - loop_start;
+                cur_p = loop_start + ((cur_p - loop_start) % span);
+            } else {
+                ci->wave[i] = 0;
+                continue;
+            }
+        }
+        int s = (int)z->m_base[cur_p];
+        int scaled = (s * (int)ci->m_vol) / 64;
+        if (scaled < -127) scaled = -127;
+        if (scaled > 127) scaled = 127;
+        ci->wave[i] = (int8_t)scaled;
+        int a = scaled < 0 ? -scaled : scaled;
+        if (a > peak) peak = a;
+        cur_f += step_fp;
+        cur_p += cur_f >> 16;
+        cur_f &= 0xFFFFu;
+    }
+    int vu_est = peak / 2;
+    int vol_floor = ((int)ci->m_vol * 3) / 4;
+    if (peak > 0 && vu_est < vol_floor) vu_est = vol_floor;
+    if (vu_est > 64) vu_est = 64;
+    return (uint8_t)vu_est;
+}
+
+static uint8_t synth_adlib_channel_scope(st3_engine_ch_info_t *ci, const zchn_t *z,
+                                         uint8_t hw, bool is_active_audio) {
+    bool adl_on = is_active_audio && !ci->muted &&
+                  z->lastadlins > 0u && z->lastadlins <= song.header.insnum &&
+                  ci->vol > 0u && z->lastnote < 0xFEu && z->addherzretrig != 254u;
+    if (!adl_on) return 0u;
+
+    ci->active = true;
+    int ai = (int)(hw - 16u);
+    uint32_t adl_hz = (((uint32_t)(z->addherzhi & 0x7FFFu)) << 16) | (uint32_t)z->addherzlo;
+    if (adl_hz == 0u) adl_hz = ci->hz ? ci->hz : 440u;
+    float freq_norm = (float)adl_hz / 4096.0f;
+    if (freq_norm < 0.05f) freq_norm = 0.05f;
+    if (freq_norm > 0.9f) freq_norm = 0.9f;
+    float amp = (float)(ci->m_vol ? ci->m_vol : ci->vol) / 64.0f;
+    float ph = g_adl_phase[ai];
+    for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
+        float v = sinf(ph) * amp * 110.0f;
+        int iv = (int)v;
+        if (iv < -127) iv = -127;
+        if (iv > 127) iv = 127;
+        ci->wave[i] = (int8_t)iv;
+        ph += freq_norm * 0.65f;
+    }
+    while (ph > 6.2831853f) ph -= 6.2831853f;
+    g_adl_phase[ai] = ph;
+    return ci->m_vol ? ci->m_vol : ci->vol;
+}
+
+static void update_channel_telemetry_locked(st3_engine_telemetry_t *out, int c, bool is_active_audio) {
+    st3_engine_ch_info_t *ci = &out->ch[c];
+    uint8_t base = g_saved_channels[c];
+    ci->ch_type = base;
+    ci->muted = (g_mute_mask & (1u << c)) != 0;
+    if (base >= 128u) {
+        g_ch_vu[c] = 0;
+        return;
+    }
+    out->active_ch_map[out->active_ch_count++] = c;
+    uint8_t hw = base & 0x7Fu;
+    ci->hw = hw;
+    ci->is_adlib = (hw >= 16u);
+    if (hw >= ACHANNELS) {
+        g_ch_vu[c] = 0;
+        return;
+    }
+
+    const zchn_t *z = &song._zchn[hw];
+    if (ci->is_adlib) {
+        ci->ins = (z->lastadlins > 0u && z->lastadlins <= MAX_INSTRUMENTS && z->lastadlins != 101u)
+                  ? z->lastadlins : z->lastins;
+    } else {
+        ci->ins = z->lastins;
+    }
+    ci->note = z->lastnote;
+    int av = (z->avol > 0) ? (int)z->avol : 0;
+    if (av > 64) av = 64;
+    ci->vol = (uint8_t)av;
+    ci->m_vol = (z->m_vol <= 64u) ? z->m_vol : 64u;
+    ci->pan = resolve_channel_pan(c, hw, z);
+    ci->period = (uint16_t)z->aspd;
+    ci->org_period = (uint16_t)z->aorgspd;
+    ci->hz = (z->aspd > 0) ? (uint32_t)(14317456u / (uint32_t)z->aspd) : 0u;
+    ci->speed = z->m_speed;
+    ci->pos = z->m_pos;
+    ci->pos_low = z->m_poslow;
+    ci->end = z->m_end;
+    ci->loop = z->m_loop;
+    ci->oldpos = z->m_oldpos;
+    ci->cmd = z->cmd;
+    ci->info = z->info;
+    ci->speed_chg = z->alastnfo;
+
+    uint8_t target_vu = 0;
+    if (!ci->is_adlib) {
+        target_vu = sample_pcm_channel_scope(ci, z, is_active_audio);
+    } else if (hw <= 24u) {
+        target_vu = synth_adlib_channel_scope(ci, z, hw, is_active_audio);
+    }
+
+    if (target_vu > g_ch_vu[c]) {
+        g_ch_vu[c] = target_vu;
+    } else if (g_ch_vu[c] > 4u) {
+        g_ch_vu[c] = (uint8_t)(g_ch_vu[c] - 4u);
+    } else {
+        g_ch_vu[c] = 0u;
+    }
+    ci->vu = g_ch_vu[c];
+
+    if (ci->active && ci->vu > 0u && ci->note < 0xF0u) {
+        int oct = (int)(ci->note >> 4);
+        int semi = (int)(ci->note & 0x0Fu);
+        if (semi < 12) {
+            int idx = oct * 12 + semi;
+            if (idx >= 0 && idx < 96 && ci->vu > g_note_spec[idx]) {
+                g_note_spec[idx] = ci->vu;
+            }
+        }
+    }
+}
+
 void st3_engine_get_telemetry(st3_engine_telemetry_t *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -978,164 +1149,7 @@ void st3_engine_get_telemetry(st3_engine_telemetry_t *out) {
 
     out->active_ch_count = 0;
     for (int c = 0; c < 32; c++) {
-        st3_engine_ch_info_t *ci = &out->ch[c];
-        uint8_t base = g_saved_channels[c];
-        ci->ch_type = base;
-        ci->muted = (g_mute_mask & (1u << c)) != 0;
-        if (base >= 128u) {
-            g_ch_vu[c] = 0;
-            continue;
-        }
-        out->active_ch_map[out->active_ch_count++] = c;
-        uint8_t hw = base & 0x7Fu;
-        ci->hw = hw;
-        ci->is_adlib = (hw >= 16u);
-        if (hw >= ACHANNELS) {
-            g_ch_vu[c] = 0;
-            continue;
-        }
-
-        const zchn_t *z = &song._zchn[hw];
-        if (ci->is_adlib) {
-            ci->ins = (z->lastadlins > 0u && z->lastadlins <= MAX_INSTRUMENTS && z->lastadlins != 101u)
-                      ? z->lastadlins : z->lastins;
-        } else {
-            ci->ins = z->lastins;
-        }
-        ci->note = z->lastnote;
-        int av = (z->avol > 0) ? (int)z->avol : 0;
-        if (av > 64) av = 64;
-        ci->vol = (uint8_t)av;
-        ci->m_vol = (z->m_vol <= 64u) ? z->m_vol : 64u;
-
-        if (z->apanpos & 0xF0u) {
-            ci->pan = z->apanpos & 0x0Fu;
-        } else if (song.header.defaultpan252 == 252u && (song.defaultpan[c] & 0x20u)) {
-            ci->pan = song.defaultpan[c] & 0x0Fu;
-        } else if (!song.stereomode) {
-            ci->pan = 7u;
-        } else if (hw < 8u) {
-            ci->pan = 3u;
-        } else if (hw < 16u) {
-            ci->pan = 12u;
-        } else {
-            ci->pan = 7u;
-        }
-
-        ci->period = (uint16_t)z->aspd;
-        ci->org_period = (uint16_t)z->aorgspd;
-        ci->hz = (z->aspd > 0) ? (uint32_t)(14317456u / (uint32_t)z->aspd) : 0u;
-        ci->speed = z->m_speed;
-        ci->pos = z->m_pos;
-        ci->pos_low = z->m_poslow;
-        ci->end = z->m_end;
-        ci->loop = z->m_loop;
-        ci->oldpos = z->m_oldpos;
-        ci->cmd = z->cmd;
-        ci->info = z->info;
-        ci->speed_chg = z->alastnfo;
-
-        uint8_t target_vu = 0;
-        if (!ci->is_adlib) {
-            bool pcm_on = is_active_audio && !ci->muted && z->m_base != NULL &&
-                          z->m_speed > 0u && z->m_pos != 0xFFFFFFFFu &&
-                          z->m_pos < z->m_end && ci->m_vol > 0u;
-            if (pcm_on) {
-                ci->active = true;
-                uint32_t hard_len = z->m_end;
-                uint32_t loop_start = z->m_loop;
-                bool has_loop = ((uint16_t)loop_start != 65535u) && (loop_start < z->m_end);
-                if (ci->ins >= 1u && ci->ins <= song.header.insnum) {
-                    const ds_smp *si = &song.ins[ci->ins - 1u];
-                    if (si->type == 1u && si->baseptr == z->m_base && si->length > 0u) {
-                        if (hard_len > si->length) hard_len = si->length;
-                        if (has_loop && si->lend > loop_start && si->lend <= hard_len) {
-                            /* keep loop_start */
-                        } else if (has_loop && loop_start >= hard_len) {
-                            has_loop = false;
-                        }
-                    }
-                }
-                uint32_t step_fp = (z->m_speed > 0u) ? (z->m_speed >> 1) : 32768u;
-                if (step_fp < 4096u) step_fp = 4096u;
-                if (step_fp > 262144u) step_fp = 262144u;
-                uint32_t cur_p = z->m_pos;
-                uint32_t cur_f = z->m_poslow & 0xFFFFu;
-                int peak = 0;
-                for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
-                    if (cur_p >= hard_len) {
-                        if (has_loop && hard_len > loop_start) {
-                            uint32_t span = hard_len - loop_start;
-                            cur_p = loop_start + ((cur_p - loop_start) % span);
-                        } else {
-                            ci->wave[i] = 0;
-                            continue;
-                        }
-                    }
-                    int s = (int)z->m_base[cur_p];
-                    int scaled = (s * (int)ci->m_vol) / 64;
-                    if (scaled < -127) scaled = -127;
-                    if (scaled > 127) scaled = 127;
-                    ci->wave[i] = (int8_t)scaled;
-                    int a = scaled < 0 ? -scaled : scaled;
-                    if (a > peak) peak = a;
-                    cur_f += step_fp;
-                    cur_p += cur_f >> 16;
-                    cur_f &= 0xFFFFu;
-                }
-                int vu_est = peak / 2;
-                int vol_floor = ((int)ci->m_vol * 3) / 4;
-                if (peak > 0 && vu_est < vol_floor) vu_est = vol_floor;
-                if (vu_est > 64) vu_est = 64;
-                target_vu = (uint8_t)vu_est;
-            }
-        } else if (hw <= 24u) {
-            bool adl_on = is_active_audio && !ci->muted &&
-                          z->lastadlins > 0u && z->lastadlins <= song.header.insnum &&
-                          ci->vol > 0u && z->lastnote < 0xFEu && z->addherzretrig != 254u;
-            if (adl_on) {
-                ci->active = true;
-                int ai = (int)(hw - 16u);
-                uint32_t adl_hz = (((uint32_t)(z->addherzhi & 0x7FFFu)) << 16) | (uint32_t)z->addherzlo;
-                if (adl_hz == 0u) adl_hz = ci->hz ? ci->hz : 440u;
-                float freq_norm = (float)adl_hz / 4096.0f;
-                if (freq_norm < 0.05f) freq_norm = 0.05f;
-                if (freq_norm > 0.9f) freq_norm = 0.9f;
-                float amp = (float)(ci->m_vol ? ci->m_vol : ci->vol) / 64.0f;
-                float ph = g_adl_phase[ai];
-                for (int i = 0; i < ST3_SCOPE_SAMPLES; i++) {
-                    float v = sinf(ph) * amp * 110.0f;
-                    int iv = (int)v;
-                    if (iv < -127) iv = -127;
-                    if (iv > 127) iv = 127;
-                    ci->wave[i] = (int8_t)iv;
-                    ph += freq_norm * 0.65f;
-                }
-                while (ph > 6.2831853f) ph -= 6.2831853f;
-                g_adl_phase[ai] = ph;
-                target_vu = ci->m_vol ? ci->m_vol : ci->vol;
-            }
-        }
-
-        if (target_vu > g_ch_vu[c]) {
-            g_ch_vu[c] = target_vu;
-        } else if (g_ch_vu[c] > 4u) {
-            g_ch_vu[c] = (uint8_t)(g_ch_vu[c] - 4u);
-        } else {
-            g_ch_vu[c] = 0u;
-        }
-        ci->vu = g_ch_vu[c];
-
-        if (ci->active && ci->vu > 0u && ci->note < 0xF0u) {
-            int oct = (int)(ci->note >> 4);
-            int semi = (int)(ci->note & 0x0Fu);
-            if (semi < 12) {
-                int idx = oct * 12 + semi;
-                if (idx >= 0 && idx < 96 && ci->vu > g_note_spec[idx]) {
-                    g_note_spec[idx] = ci->vu;
-                }
-            }
-        }
+        update_channel_telemetry_locked(out, c, is_active_audio);
     }
 
     memcpy(out->note_spec, g_note_spec, sizeof(out->note_spec));

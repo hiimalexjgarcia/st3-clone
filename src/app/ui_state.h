@@ -87,6 +87,35 @@
 #define UI_INFO_BOTTOM_VALUES        8
 #define UI_INFO_BOTTOM_COUNT         9
 
+typedef enum {
+    UI_INPUT_NONE = 0,
+    UI_INPUT_SAVE_AS = 1,
+    UI_INPUT_SONG_NAME = 2,
+    UI_INPUT_INS_NAME = 3,
+    UI_INPUT_LOAD = 4,
+    UI_INPUT_EXPORT_WAV = 5,
+    UI_INPUT_BEAT_ROWS = 6,
+    UI_INPUT_INS_FILENAME = 7,
+    UI_INPUT_SAVE_INS_HDR = 8,
+    UI_INPUT_SAVE_INS_RAW = 9,
+    UI_INPUT_LIB_CHDIR = 10,
+    UI_INPUT_EXCHANGE_INS = 11,
+    UI_INPUT_SWAP_INS = 12,
+    UI_INPUT_C4SPD_NOTE = 13,
+    UI_INPUT_INS_NUM = 14,
+    UI_INPUT_SETUP_INS_DIR = 15,
+    UI_INPUT_SETUP_SONG_DIR = 16,
+    UI_INPUT_SETUP_CHORD_NAME = 17,
+    UI_INPUT_SETUP_CHORD_NOTE = 18
+} ui_input_kind_t;
+
+typedef enum {
+    UI_INS_NUM_VOL = 0,
+    UI_INS_NUM_C2SPD = 1,
+    UI_INS_NUM_LBEG = 2,
+    UI_INS_NUM_LEND = 3
+} ui_ins_num_sub_t;
+
 typedef struct {
     const char *name;
     const char *key;
@@ -174,13 +203,9 @@ typedef struct {
     bool input_skip_text;
     char input_buf[256];
     char input_prompt[64];
-    /* input_kind: 1=saveas, 2=songname, 3=insname, 4=load, 5=exportwav,
-     * 6=beatrows, 7=ins_filename, 8=save_ins_hdr, 9=save_ins_raw,
-     * 10=lib_chdir, 11=exchange_ins, 12=swap_ins, 13=c4spd_note, 14=ins_num,
-     * 15=setup_ins_dir, 16=setup_song_dir, 17=setup_chord_name, 18=setup_chord_note */
-    int input_kind;
+    int input_kind; /* ui_input_kind_t */
     int input_ins;
-    int input_sub; /* 0=vol, 1=c2spd, 2=lbeg, 3=lend for input_kind==14 */
+    int input_sub;  /* ui_ins_num_sub_t for UI_INPUT_INS_NUM */
     char notice[128];
     bool mark_set;
     int mark_pat;
@@ -203,6 +228,9 @@ void ui_undo_push(ui_t *ui, undo_t u);
 void ui_undo_push_cell(ui_t *ui, int pat, int row, int ch, int field, uint8_t before, uint8_t after);
 uint8_t *ui_cell_field(st3_cell_t *c, int field);
 int ui_apply_undo(st3_doc_t *doc, ui_t *ui, bool redo);
+int ui_active_order_count(const st3_doc_t *doc);
+const char *ui_path_basename(const char *path);
+void ui_note_text(uint8_t note, char out[4]);
 void ui_cell_text(const st3_cell_t *c, char out[14]);
 int ui_hex_nibble(SDL_Keycode k, SDL_Keymod mod);
 uint8_t ui_note_key(SDL_Keycode k, int base_oct);

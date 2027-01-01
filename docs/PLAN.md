@@ -62,13 +62,25 @@ Additive features that do not break ST3.21 muscle memory:
 
 ```text
 src/app/
-  main.c            CLI (--render-wav/--save-s3m), SDL lifecycle, event/render loop
-  ui_grid.{h,c}     Text-grid renderer + built-in bitmap font (upgrading 80x25 -> 80x50 CP437)
-  ui_state.{h,c}    Pure UI state, cursors, undo/redo, cell formatting, key helpers
-  ui_browser.{h,c}  Cross-platform POSIX/Win32 file browser (F4 library, Load/Save/Export)
-  ui_config.{h,c}   Cross-platform persistent INI configuration
-  ui_render.{h,c}   Page views (F1-F5, F9, Shift+F9, F10), status/footer, Esc menu
-  ui_input.{h,c}    SDL_TEXTINPUT prompts, key dispatch, edit/patch/reload/save wiring
+  main.c                 CLI (--render-wav/--save-s3m), SDL lifecycle, event/render loop
+  ui_grid.{h,c}          Text-grid renderer + built-in 8x8 CP437 bitmap font
+  ui_state.{h,c}         Pure UI state, cursors, enums, undo/redo, formatting, key helpers
+  ui_browser.{h,c}       Cross-platform POSIX/Win32 file browser (F4 library, Load/Save/Export)
+  ui_config.{h,c}        Cross-platform persistent INI configuration
+  ui_render.h            Public page render entry point
+  ui_render_internal.h   Shared palette and per-module render prototypes
+  ui_render.c            Palettes, header, shortcut strip, page dispatch
+  ui_render_edit.c       F1 Order List/Variables & F2 Pattern Editor rendering
+  ui_render_ins.c        F3 Instrument List & F4 Library rendering
+  ui_render_info.c       F5 InfoPage VU meters, scopes, spectrum, values rendering
+  ui_render_sys.c        F9 Status, Shift+F9 Setup, F10 Quickhelp, modals, Esc menu
+  ui_input.h             Public event dispatch entry points
+  ui_input_internal.h    Shared input helpers and per-module dispatcher prototypes
+  ui_input.c             Core helpers, global Ctrl/F-keys, main event dispatcher
+  ui_input_modals.c      Text prompts, confirm modals, file dialog, Esc menu input
+  ui_input_pattern.c     F2 Pattern Editor keys, note/chord entry, area commands
+  ui_input_orders_ins.c  F1 Orders/Globals, F3 Instrument List, F4 Library input
+  ui_input_views.c       F5 InfoPage, Shift+F9 Setup, F9 Status, F10 Quickhelp input
         |
         +---> src/engine/st3_doc.{h,c}      S3M parse/decode/encode/write-back/save/in-mem load
         |
