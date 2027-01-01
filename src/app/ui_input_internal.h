@@ -69,7 +69,7 @@ void ui_input_handle_menu_key(SDL_Keycode k, st3_doc_t *doc, ui_t *ui,
 void ui_input_handle_pattern_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
                                  int nib, st3_doc_t *doc, ui_t *ui);
 
-/* Orders F1, Instruments F3, Library F4 (src/app/ui_input_orders_ins.c) */
+/* Orders F1 (src/app/ui_input_orders.c) and Instruments F3 / Library F4 (src/app/ui_input_instruments.c) */
 void ui_input_handle_orders_key(SDL_Keycode k, bool ctrl, bool alt, bool shift,
                                 int nib, st3_doc_t *doc, ui_t *ui);
 void ui_input_handle_instruments_text_view_key(SDL_Keycode k, bool ctrl, bool alt,

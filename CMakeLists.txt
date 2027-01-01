@@ -84,6 +84,7 @@ endif()
 
 add_library(st3_doc STATIC
     src/engine/st3_doc.c
+    src/engine/st3_doc_ins.c
 )
 
 target_include_directories(st3_doc PUBLIC
@@ -92,24 +93,42 @@ target_include_directories(st3_doc PUBLIC
 
 target_compile_options(st3_doc PRIVATE ${ST3_WARN_FLAGS})
 
-add_executable(st3-clone
-    src/app/main.c
-    src/app/ui_grid.c
+set(ST3_UI_STATE_SOURCES
     src/app/ui_state.c
+    src/app/ui_block.c
     src/app/ui_browser.c
     src/app/ui_config.c
+)
+
+set(ST3_UI_RENDER_SOURCES
     src/app/ui_render.c
     src/app/ui_render_edit.c
     src/app/ui_render_ins.c
     src/app/ui_render_info.c
     src/app/ui_render_sys.c
+)
+
+set(ST3_UI_INPUT_SOURCES
     src/app/ui_input.c
     src/app/ui_input_modals.c
     src/app/ui_input_pattern.c
-    src/app/ui_input_orders_ins.c
+    src/app/ui_input_orders.c
+    src/app/ui_input_instruments.c
     src/app/ui_input_views.c
+)
+
+set(ST3_ENGINE_SOURCES
     src/engine/st3_engine.c
     src/engine/st3_audio_sdl.c
+)
+
+add_executable(st3-clone
+    src/app/main.c
+    src/app/ui_grid.c
+    ${ST3_UI_STATE_SOURCES}
+    ${ST3_UI_RENDER_SOURCES}
+    ${ST3_UI_INPUT_SOURCES}
+    ${ST3_ENGINE_SOURCES}
 )
 
 target_include_directories(st3-clone PRIVATE
@@ -145,9 +164,7 @@ target_compile_options(fuzz_doc PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_ui
     tests/test_ui.c
-    src/app/ui_state.c
-    src/app/ui_browser.c
-    src/app/ui_config.c
+    ${ST3_UI_STATE_SOURCES}
 )
 target_include_directories(test_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -158,14 +175,8 @@ target_compile_options(test_ui PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_ui_input
     tests/test_ui_input.c
-    src/app/ui_input.c
-    src/app/ui_input_modals.c
-    src/app/ui_input_pattern.c
-    src/app/ui_input_orders_ins.c
-    src/app/ui_input_views.c
-    src/app/ui_state.c
-    src/app/ui_browser.c
-    src/app/ui_config.c
+    ${ST3_UI_INPUT_SOURCES}
+    ${ST3_UI_STATE_SOURCES}
 )
 target_include_directories(test_ui_input PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -179,8 +190,7 @@ target_compile_options(test_ui_input PRIVATE ${ST3_WARN_FLAGS})
 
 add_executable(test_engine
     tests/test_engine.c
-    src/engine/st3_engine.c
-    src/engine/st3_audio_sdl.c
+    ${ST3_ENGINE_SOURCES}
 )
 target_include_directories(test_engine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src

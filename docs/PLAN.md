@@ -65,6 +65,7 @@ src/app/
   main.c                 CLI (--render-wav/--save-s3m), SDL lifecycle, event/render loop
   ui_grid.{h,c}          Text-grid renderer + built-in 8x8 CP437 bitmap font
   ui_state.{h,c}         Pure UI state, cursors, enums, undo/redo, formatting, key helpers
+  ui_block.c             F2 pattern area/block ops, insert/delete row, snapshot undo
   ui_browser.{h,c}       Cross-platform POSIX/Win32 file browser (F4 library, Load/Save/Export)
   ui_config.{h,c}        Cross-platform persistent INI configuration
   ui_render.h            Public page render entry point
@@ -79,10 +80,13 @@ src/app/
   ui_input.c             Core helpers, global Ctrl/F-keys, main event dispatcher
   ui_input_modals.c      Text prompts, confirm modals, file dialog, Esc menu input
   ui_input_pattern.c     F2 Pattern Editor keys, note/chord entry, area commands
-  ui_input_orders_ins.c  F1 Orders/Globals, F3 Instrument List, F4 Library input
+  ui_input_orders.c      F1 Orders/Channels/Globals/Song input
+  ui_input_instruments.c F3 Instrument List and F4 Library input
   ui_input_views.c       F5 InfoPage, Shift+F9 Setup, F9 Status, F10 Quickhelp input
         |
         +---> src/engine/st3_doc.{h,c}      S3M parse/decode/encode/write-back/save/in-mem load
+        +---> src/engine/st3_doc_ins.c      S3M instrument/sample I/O, AdLib, PCM tools, tuning
+        +---> src/engine/st3_doc_internal.h Shared little-endian helpers for st3_doc
         |
         +---> src/engine/st3_engine.{h,c}   Narrow adapter + lock discipline over st3play
                     |
